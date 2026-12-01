@@ -2,27 +2,36 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { User } from 'firebase/auth';
 import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
-import { Menu, KeyRound, Smartphone, Monitor, Download, Layers } from 'lucide-react';
+import { Menu, KeyRound, Smartphone, Monitor, Download, Layers, ZoomIn } from 'lucide-react';
 import { signOutUser, subscribeToAuth } from './lib/firebase';
 import {
   deleteChatSessionFromCloud, deleteWhiskGenerationFromCloud,
   loadChatSessionsFromCloud, loadWhiskFromCloud,
   syncChatSessionToCloud, syncWhiskGenerationToCloud,
 } from './lib/backup';
-import { isBackendConfigured } from './services/gemini';
+import { BUILTIN_GEMS, isBackendConfigured } from './services/gemini';
 import { downloadImage } from './utils/image';
-import { AppMode, AspectRatio, ChatMessage, ChatSession, GemId, ImageAttachment, ResolutionTier, WhiskGeneration } from './types';
+import {
+  AppMode, AspectRatio, ChatMessage, ChatSession, CustomGem,
+  ImageAttachment, RealismStyle, ResolutionTier, WhiskGeneration,
+} from './types';
 import { AuthScreen } from './components/AuthScreen';
 import { Sidebar } from './components/Sidebar';
 import { ChatView } from './components/ChatView';
 import { WhiskStudio } from './components/WhiskStudio';
 import { SettingsModal } from './components/SettingsModal';
+import { ImageLightbox, LightboxItem } from './components/ImageLightbox';
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [mode, setMode] = useState<AppMode>('chat');
-  const [activeGem, setActiveGem] = useState<GemId>('default');
+  const [activeGemId, setActiveGemId] = useState<string>('default');
+  const [customGems, setCustomGems] = useState<CustomGem[]>(() => {
+    try { return JSON.parse(localStorage.getItem('gemini_custom_gems') || '[]'); }
+    catch { return []; }
+  });
+
   const [viewMode, setViewMode] = useState<'mobile' | 'desktop'>(
     () => (localStorage.getItem('gemini_view_mode') as 'mobile' | 'desktop') || 'mobile'
   );
@@ -30,17 +39,25 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(() => viewMode === 'desktop');
   const [darkMode, setDarkMode] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [lightboxItem, setLightboxItem] = useState<LightboxItem | null>(null);
 
   const [apiKey, setApiKey] = useState(() => localStorage.getItem('gemini_api_key') || import.meta.env.VITE_GEMINI_API_KEY || '');
   const [chatModel, setChatModel] = useState('gemini-3.5-flash-lite');
-  const [imageModel, setImageModel] = useState('flux-2-klein-4b');
+  const [imageModel, setImageModel] = useState('flux-2-dev');
   const [resolutionTier, setResolutionTier] = useState<ResolutionTier>('FHD');
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>('1:1');
+  const [realismMode, setRealismMode] = useState<RealismStyle>('photo');
+  const [cameraPreset, setCameraPreset] = useState('auto');
+  const [seedInput, setSeedInput] = useState('');
+  const [lockSeed, setLockSeed] = useState(false);
 
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [whiskHistory, setWhiskHistory] = useState<WhiskGeneration[]>([]);
   const [incomingWhiskImage, setIncomingWhiskImage] = useState<ImageAttachment | null>(null);
+
+  const allGems = useMemo(() => [...BUILTIN_GEMS, ...customGems], [customGems]);
+  const activeGem = allGems.find((g) => g.id === activeGemId) || BUILTIN_GEMS[0];
 
   const isDesktopView = viewMode === 'desktop';
   const desktopZoom = isDesktopView && viewportWidth < 900 ? Math.max(0.42, Number((viewportWidth / 960).toFixed(2))) : 1;
@@ -62,13 +79,14 @@ export default function App() {
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
     const listener = CapApp.addListener('backButton', () => {
-      if (settingsOpen) setSettingsOpen(false);
+      if (lightboxItem) setLightboxItem(null);
+      else if (settingsOpen) setSettingsOpen(false);
       else if (!isDesktopView && sidebarOpen) setSidebarOpen(false);
       else if (mode !== 'chat') setMode('chat');
       else CapApp.exitApp();
     });
     return () => { listener.then((l) => l.remove()); };
-  }, [mode, settingsOpen, sidebarOpen, isDesktopView]);
+  }, [lightboxItem, mode, settingsOpen, sidebarOpen, isDesktopView]);
 
   useEffect(() => {
     if (!user) { setSessions([]); setWhiskHistory([]); setActiveSessionId(null); return; }
@@ -144,8 +162,22 @@ export default function App() {
     else localStorage.removeItem('gemini_api_key');
   };
 
-  const handleNewChat = (gemId?: GemId) => {
-    if (gemId) setActiveGem(gemId);
+  const handleAddCustomGem = (gem: CustomGem) => {
+    const next = [...customGems, gem];
+    setCustomGems(next);
+    localStorage.setItem('gemini_custom_gems', JSON.stringify(next));
+    setActiveGemId(gem.id);
+  };
+
+  const handleDeleteCustomGem = (id: string) => {
+    const next = customGems.filter((g) => g.id !== id);
+    setCustomGems(next);
+    localStorage.setItem('gemini_custom_gems', JSON.stringify(next));
+    if (activeGemId === id) setActiveGemId('default');
+  };
+
+  const handleNewChat = (gemId?: string) => {
+    if (gemId) setActiveGemId(gemId);
     setActiveSessionId(null);
   };
 
@@ -167,7 +199,7 @@ export default function App() {
 
   const handleUpdateMessages = (messages: ChatMessage[], firstPrompt?: string) => {
     if (!activeSessionId) {
-      const newSession: ChatSession = { id: crypto.randomUUID(), title: (firstPrompt || 'New Chat').slice(0, 42), messages, updatedAt: Date.now(), gemId: activeGem };
+      const newSession: ChatSession = { id: crypto.randomUUID(), title: (firstPrompt || 'New Chat').slice(0, 42), messages, updatedAt: Date.now(), gemId: activeGemId };
       setActiveSessionId(newSession.id);
       persistSessions([newSession, ...sessions], newSession);
       return;
@@ -204,7 +236,7 @@ export default function App() {
   };
 
   const handleExportBackup = () => {
-    const blob = new Blob([JSON.stringify({ sessions, whiskHistory }, null, 2)], { type: 'application/json' });
+    const blob = new Blob([JSON.stringify({ sessions, whiskHistory, customGems }, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -214,7 +246,7 @@ export default function App() {
   };
 
   const handleImportBackup = async (file: File) => {
-    const parsed = JSON.parse(await file.text()) as { sessions?: ChatSession[]; whiskHistory?: WhiskGeneration[] };
+    const parsed = JSON.parse(await file.text()) as { sessions?: ChatSession[]; whiskHistory?: WhiskGeneration[]; customGems?: CustomGem[] };
     if (parsed.sessions) {
       setSessions(parsed.sessions);
       if (user) localStorage.setItem(`gemini_chats_${user.uid}`, JSON.stringify(parsed.sessions));
@@ -222,6 +254,10 @@ export default function App() {
     if (parsed.whiskHistory) {
       setWhiskHistory(parsed.whiskHistory);
       if (user) localStorage.setItem(`gemini_whisk_${user.uid}`, JSON.stringify(parsed.whiskHistory));
+    }
+    if (parsed.customGems) {
+      setCustomGems(parsed.customGems);
+      localStorage.setItem('gemini_custom_gems', JSON.stringify(parsed.customGems));
     }
   };
 
@@ -238,11 +274,11 @@ export default function App() {
       <Sidebar
         isOpen={sidebarOpen} isDesktopView={isDesktopView} onCloseMobile={() => setSidebarOpen(false)}
         user={user} mode={mode} onSelectMode={setMode} sessions={sessions} activeSessionId={activeSessionId}
-        onSelectSession={(id) => { setActiveSessionId(id); const found = sessions.find((s) => s.id === id); if (found?.gemId) setActiveGem(found.gemId); }}
+        onSelectSession={(id) => { setActiveSessionId(id); const found = sessions.find((s) => s.id === id); if (found?.gemId) setActiveGemId(found.gemId); }}
         onNewChat={handleNewChat} onDeleteSession={handleDeleteSession} onTogglePinSession={handleTogglePinSession}
-        activeGem={activeGem} onSelectGem={setActiveGem} onOpenSettings={() => setSettingsOpen(true)}
-        onSignOut={signOutUser} darkMode={darkMode} onToggleDarkMode={() => setDarkMode((d) => !d)}
-        galleryCount={galleryItems.length}
+        allGems={allGems} activeGemId={activeGemId} onSelectGem={setActiveGemId}
+        onOpenSettings={() => setSettingsOpen(true)} onSignOut={signOutUser}
+        darkMode={darkMode} onToggleDarkMode={() => setDarkMode((d) => !d)} galleryCount={galleryItems.length}
       />
 
       <main className="flex-1 flex flex-col min-w-0">
@@ -269,22 +305,30 @@ export default function App() {
         {mode === 'chat' && (
           <ChatView
             user={user} apiKey={apiKey} chatModel={chatModel} imageModel={imageModel}
-            resolutionTier={resolutionTier} aspectRatio={aspectRatio}
+            resolutionTier={resolutionTier} aspectRatio={aspectRatio} realismMode={realismMode}
+            cameraPreset={cameraPreset} seedInput={seedInput} lockSeed={lockSeed}
             onChangeChatModel={setChatModel} onChangeImageModel={setImageModel}
             onChangeResolution={setResolutionTier} onChangeAspectRatio={setAspectRatio}
+            onChangeRealismMode={setRealismMode} onChangeCameraPreset={setCameraPreset}
+            onChangeSeedInput={setSeedInput} onChangeLockSeed={setLockSeed}
             session={activeSession} activeGem={activeGem} onUpdateMessages={handleUpdateMessages}
             onOpenWhiskWithImage={(img) => { setIncomingWhiskImage(img); setMode('whisk'); }}
-            onSwitchToWhisk={() => setMode('whisk')} darkMode={darkMode} isDesktopView={isDesktopView}
+            onOpenLightbox={setLightboxItem} onSwitchToWhisk={() => setMode('whisk')}
+            darkMode={darkMode} isDesktopView={isDesktopView}
           />
         )}
 
         {mode === 'whisk' && (
           <WhiskStudio
-            apiKey={apiKey} imageModel={imageModel} resolutionTier={resolutionTier} aspectRatio={aspectRatio}
-            onChangeImageModel={setImageModel} onChangeResolution={setResolutionTier} onChangeAspectRatio={setAspectRatio}
+            apiKey={apiKey} imageModel={imageModel} resolutionTier={resolutionTier}
+            aspectRatio={aspectRatio} realismMode={realismMode} cameraPreset={cameraPreset}
+            seedInput={seedInput} lockSeed={lockSeed}
+            onChangeImageModel={setImageModel} onChangeResolution={setResolutionTier}
+            onChangeAspectRatio={setAspectRatio} onChangeRealismMode={setRealismMode}
+            onChangeCameraPreset={setCameraPreset} onChangeSeedInput={setSeedInput} onChangeLockSeed={setLockSeed}
             history={whiskHistory} onSaveGeneration={handleSaveWhiskGeneration} onDeleteGeneration={handleDeleteWhiskGeneration}
             incomingImage={incomingWhiskImage} onClearIncomingImage={() => setIncomingWhiskImage(null)}
-            darkMode={darkMode} isDesktopView={isDesktopView}
+            onOpenLightbox={setLightboxItem} darkMode={darkMode} isDesktopView={isDesktopView}
           />
         )}
 
@@ -297,7 +341,10 @@ export default function App() {
               <div className={`grid gap-4 ${isDesktopView ? 'grid-cols-4' : 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4'}`}>
                 {galleryItems.map((item) => (
                   <div key={item.id} className={`rounded-2xl border overflow-hidden flex flex-col ${darkMode ? 'bg-[#1E1F20] border-[#333537]' : 'bg-white border-zinc-200'}`}>
-                    <img src={item.image.previewUrl} alt={item.title} className="w-full aspect-square object-cover" />
+                    <button onClick={() => setLightboxItem(item)} className="relative block w-full aspect-square group">
+                      <img src={item.image.previewUrl} alt={item.title} className="w-full h-full object-cover" />
+                      <span className="absolute top-2 right-2 p-1.5 rounded-full bg-black/60 text-white"><ZoomIn className="w-3.5 h-3.5" /></span>
+                    </button>
                     <div className="p-2.5 space-y-2 text-xs">
                       <div className="truncate text-zinc-300">{item.title}</div>
                       <div className="flex items-center justify-between gap-1">
@@ -324,7 +371,18 @@ export default function App() {
         imageModel={imageModel} onChangeImageModel={setImageModel}
         resolutionTier={resolutionTier} onChangeResolution={setResolutionTier}
         aspectRatio={aspectRatio} onChangeAspectRatio={setAspectRatio}
+        realismMode={realismMode} onChangeRealismMode={setRealismMode}
+        cameraPreset={cameraPreset} onChangeCameraPreset={setCameraPreset}
+        customGems={customGems} onAddCustomGem={handleAddCustomGem} onDeleteCustomGem={handleDeleteCustomGem}
+        stats={{ chats: sessions.length, images: galleryItems.length }}
         onCloudSyncNow={handleCloudSyncNow} onExportBackup={handleExportBackup} onImportBackup={handleImportBackup}
+      />
+
+      <ImageLightbox
+        item={lightboxItem}
+        onClose={() => setLightboxItem(null)}
+        onUseSeed={(seed) => { setSeedInput(String(seed)); setLockSeed(true); }}
+        onSendToWhisk={(img) => { setIncomingWhiskImage(img); setMode('whisk'); }}
       />
     </div>
   );
