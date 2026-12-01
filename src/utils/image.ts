@@ -5,7 +5,7 @@ import { ImageAttachment } from '../types';
 
 export async function fileToOptimizedAttachment(
   file: File,
-  maxDimension = 1280
+  maxDimension = 480
 ): Promise<ImageAttachment> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -32,7 +32,7 @@ export async function fileToOptimizedAttachment(
         ctx.drawImage(img, 0, 0, width, height);
 
         const mimeType = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
-        const previewUrl = canvas.toDataURL(mimeType, 0.88);
+        const previewUrl = canvas.toDataURL(mimeType, 0.85);
         const data = previewUrl.split(',')[1];
         resolve({ mimeType, data, previewUrl });
       };
@@ -65,4 +65,4 @@ export async function downloadImage(
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-}
+      }
