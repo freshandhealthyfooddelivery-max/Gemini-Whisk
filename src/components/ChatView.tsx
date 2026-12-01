@@ -1,26 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
-  Send,
-  ImagePlus,
-  Sparkles,
-  Download,
-  Layers,
-  X,
-  Loader2,
-  Wand2,
+  Send, ImagePlus, Sparkles, Download, Layers, X, Wand2,
+  Pencil, Copy, Check, RotateCcw, Volume2, Mic, Square, Lock, Unlock, Dices,
 } from 'lucide-react';
-import {
-  AspectRatio,
-  ChatMessage,
-  ChatSession,
-  ImageAttachment,
-} from '../types';
-import {
-  CHAT_MODELS,
-  generateChatImage,
-  streamGeminiChat,
-} from '../services/gemini';
+import { AspectRatio, ChatMessage, ChatSession, GemId, ImageAttachment } from '../types';
+import { CHAT_MODELS, GEM_PERSONAS, generateChatImage, IMAGE_MODELS, streamGeminiChat } from '../services/gemini';
 import { downloadImage, fileToOptimizedAttachment } from '../utils/image';
 import { GeminiSparkle } from './GeminiSparkle';
 
@@ -30,7 +15,9 @@ interface ChatViewProps {
   chatModel: string;
   imageModel: string;
   onChangeChatModel: (model: string) => void;
+  onChangeImageModel: (model: string) => void;
   session: ChatSession | null;
+  activeGem: GemId;
   onUpdateMessages: (messages: ChatMessage[], firstPrompt?: string) => void;
   onOpenWhiskWithImage: (image: ImageAttachment) => void;
   onSwitchToWhisk: () => void;
@@ -39,44 +26,35 @@ interface ChatViewProps {
 }
 
 const STARTER_PROMPTS = [
-  {
-    title: 'Generate a cinematic image',
-    prompt: 'Create a cozy glass treehouse library in a misty redwood forest at dusk',
-    imageMode: true,
-  },
-  {
-    title: 'Explain a complex topic',
-    prompt: 'Explain how transformers and attention work using a restaurant kitchen analogy.',
-    imageMode: false,
-  },
-  {
-    title: 'Write & refactor code',
-    prompt: 'Write a clean React hook for debouncing search inputs with TypeScript.',
-    imageMode: false,
-  },
+  { title: 'Generate a cinematic image', prompt: 'A cozy glass treehouse library in a misty forest at twilight, glowing lanterns', imageMode: true },
+  { title: 'Explain simply', prompt: 'Explain how artificial intelligence works in simple Bengali & English.', imageMode: false },
+  { title: 'Write & code', prompt: 'Write a clean modern landing page hero section with React and Tailwind CSS.', imageMode: false },
 ];
 
 export function ChatView({
-  user,
-  apiKey,
-  chatModel,
-  imageModel,
-  onChangeChatModel,
-  session,
-  onUpdateMessages,
-  onOpenWhiskWithImage,
-  onSwitchToWhisk,
-  darkMode,
-  isDesktopView = false,
+  user, apiKey, chatModel, imageModel, onChangeChatModel, onChangeImageModel,
+  session, activeGem, onUpdateMessages, onOpenWhiskWithImage, onSwitchToWhisk,
+  darkMode, isDesktopView = false,
 }: ChatViewProps) {
   const [input, setInput] = useState('');
   const [attachments, setAttachments] = useState<ImageAttachment[]>([]);
   const [isImageGenMode, setIsImageGenMode] = useState(false);
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>('1:1');
+  const [seedInput, setSeedInput] = useState('');
+  const [lockSeed, setLockSeed] = useState(false);
+  const [lockRefImage, setLockRefImage] = useState(true);
   const [isSending, setIsSending] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [listening, setListening] = useState(false);
+
+  const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
+  const [editDraftText, setEditDraftText] = useState('');
+  const [editDraftImages, setEditDraftImages] = useState<ImageAttachment[]>([]);
 
   const fileRef = useRef<HTMLInputElement>(null);
+  const editFileRef = useRef<HTMLInputElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const abortRef = useRef<AbortController | null>(null);
 
   const messages = session?.messages ?? [];
   const firstName = user.displayName?.split(' ')[0] || 'there';
@@ -85,186 +63,207 @@ export function ChatView({
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length, isSending]);
 
-  const handleAttach = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleAttach = async (e: React.ChangeEvent<HTMLInputElement>, isEdit = false) => {
     const files = Array.from(e.target.files || []);
     e.target.value = '';
-    const converted = await Promise.all(
-      files.map((f) => fileToOptimizedAttachment(f))
-    );
-    setAttachments((prev) => [...prev, ...converted]);
+    const converted = await Promise.all(files.map((f) => fileToOptimizedAttachment(f, 480)));
+    if (isEdit) setEditDraftImages((prev) => [...prev, ...converted]);
+    else setAttachments((prev) => [...prev, ...converted]);
   };
 
-  const handleSend = async (
-    overridePrompt?: string,
-    overrideImageMode?: boolean
-  ) => {
-    const text = (overridePrompt ?? input).trim();
-    const useImageGen = overrideImageMode ?? isImageGenMode;
+  const handleStop = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setIsSending(false);
+  };
 
-    if ((!text && attachments.length === 0) || isSending) return;
+  const executePrompt = async (params: {
+    historyPrefix: ChatMessage[];
+    promptText: string;
+    promptImages: ImageAttachment[];
+    useImageGen: boolean;
+  }) => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
 
     const userMsg: ChatMessage = {
       id: crypto.randomUUID(),
       role: 'user',
-      text: text || 'Analyze this image',
-      images: attachments.length ? attachments : undefined,
+      text: params.promptText || 'Analyze this image',
+      images: params.promptImages.length ? params.promptImages : undefined,
       timestamp: Date.now(),
     };
-
-    const currentAttachments = [...attachments];
-    if (!overridePrompt) setInput('');
-    setAttachments([]);
-    setIsSending(true);
-
     const modelMsgId = crypto.randomUUID();
     const initialModelMsg: ChatMessage = {
       id: modelMsgId,
       role: 'model',
-      text: useImageGen ? 'Generating image...' : 'Thinking...',
+      text: params.useImageGen ? 'Generating image...' : 'Thinking...',
       timestamp: Date.now(),
-      modelUsed: useImageGen ? imageModel : chatModel,
+      modelUsed: params.useImageGen ? imageModel : chatModel,
     };
 
-    const baseMessages = [...messages, userMsg];
+    const baseMessages = [...params.historyPrefix, userMsg];
     onUpdateMessages([...baseMessages, initialModelMsg], userMsg.text);
+    setIsSending(true);
 
     try {
-      if (useImageGen) {
+      if (params.useImageGen) {
+        const numericSeed = seedInput.trim() !== '' && !Number.isNaN(Number(seedInput)) ? Number(seedInput) : undefined;
         const result = await generateChatImage({
-          apiKey,
-          model: imageModel,
-          prompt: userMsg.text,
-          attachments: currentAttachments,
-          aspectRatio,
+          apiKey, model: imageModel, prompt: userMsg.text, attachments: params.promptImages,
+          aspectRatio, seed: numericSeed, strictLock: lockRefImage && params.promptImages.length > 0, signal: controller.signal,
         });
-
-        const completed: ChatMessage = {
-          ...initialModelMsg,
-          text: result.text || 'Here is your generated image:',
-          images: result.images,
-        };
-        onUpdateMessages([...baseMessages, completed]);
+        if (result.seed !== undefined && !lockSeed) setSeedInput(String(result.seed));
+        onUpdateMessages([...baseMessages, { ...initialModelMsg, text: result.text || 'Here is your generated image:', images: result.images, seedUsed: result.seed }]);
       } else {
         const fullText = await streamGeminiChat({
-          apiKey,
-          model: chatModel,
-          history: messages,
-          prompt: userMsg.text,
-          attachments: currentAttachments,
-          onChunk: (partial) => {
-            onUpdateMessages([
-              ...baseMessages,
-              { ...initialModelMsg, text: partial },
-            ]);
-          },
+          apiKey, model: chatModel, history: params.historyPrefix, prompt: userMsg.text,
+          attachments: params.promptImages, gemId: activeGem, signal: controller.signal,
+          onChunk: (partial) => onUpdateMessages([...baseMessages, { ...initialModelMsg, text: partial }]),
         });
-        onUpdateMessages([
-          ...baseMessages,
-          { ...initialModelMsg, text: fullText },
-        ]);
+        onUpdateMessages([...baseMessages, { ...initialModelMsg, text: fullText }]);
       }
     } catch (err: unknown) {
-      const message =
-        err instanceof Error ? err.message : 'Something went wrong.';
-      onUpdateMessages([
-        ...baseMessages,
-        {
-          ...initialModelMsg,
-          text: message,
-          isError: true,
-        },
-      ]);
+      if (controller.signal.aborted) {
+        onUpdateMessages([...baseMessages, { ...initialModelMsg, text: 'Generation stopped.' }]);
+      } else {
+        onUpdateMessages([...baseMessages, { ...initialModelMsg, text: err instanceof Error ? err.message : 'Something went wrong.', isError: true }]);
+      }
     } finally {
-      setIsSending(false);
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        setIsSending(false);
+      }
     }
+  };
+
+  const handleSend = async (overridePrompt?: string, overrideImageMode?: boolean) => {
+    const text = (overridePrompt ?? input).trim();
+    const useImageGen = overrideImageMode ?? isImageGenMode;
+    if ((!text && attachments.length === 0) || isSending) return;
+    const currentAttachments = [...attachments];
+    if (!overridePrompt) setInput('');
+    setAttachments([]);
+    await executePrompt({ historyPrefix: messages, promptText: text, promptImages: currentAttachments, useImageGen });
+  };
+
+  const startEditingMessage = (msg: ChatMessage) => {
+    if (isSending) handleStop();
+    setEditingMsgId(msg.id);
+    setEditDraftText(msg.text);
+    setEditDraftImages(msg.images ? [...msg.images] : []);
+  };
+
+  const submitEditedMessage = async (msgIndex: number) => {
+    if (!editDraftText.trim() && editDraftImages.length === 0) return;
+    const historyPrefix = messages.slice(0, msgIndex);
+    const nextText = editDraftText.trim();
+    const nextImgs = [...editDraftImages];
+    setEditingMsgId(null);
+    await executePrompt({ historyPrefix, promptText: nextText, promptImages: nextImgs, useImageGen: isImageGenMode });
+  };
+
+  const handleRegenerateResponse = async (modelMsgIndex: number) => {
+    const prevUserIndex = modelMsgIndex - 1;
+    const prevUser = messages[prevUserIndex];
+    if (!prevUser || prevUser.role !== 'user') return;
+    const wasImage = Boolean(messages[modelMsgIndex]?.images?.length) || isImageGenMode;
+    await executePrompt({ historyPrefix: messages.slice(0, prevUserIndex), promptText: prevUser.text, promptImages: prevUser.images ?? [], useImageGen: wasImage });
+  };
+
+  const handleCopy = async (id: string, text: string) => {
+    await navigator.clipboard.writeText(text);
+    setCopiedId(id);
+    setTimeout(() => setCopiedId(null), 1500);
+  };
+
+  const handleSpeak = (text: string) => {
+    if (!('speechSynthesis' in window)) return;
+    window.speechSynthesis.cancel();
+    window.speechSynthesis.speak(new SpeechSynthesisUtterance(text));
+  };
+
+  const handleVoiceInput = () => {
+    const win = window as unknown as {
+      SpeechRecognition?: new () => { lang: string; onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void; onend: () => void; onerror: () => void; start: () => void };
+      webkitSpeechRecognition?: new () => { lang: string; onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void; onend: () => void; onerror: () => void; start: () => void };
+    };
+    const SR = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (!SR) return;
+    const rec = new SR();
+    rec.lang = 'en-US';
+    setListening(true);
+    rec.onresult = (e) => {
+      const t = e.results[0]?.[0]?.transcript || '';
+      setInput((prev) => (prev ? `${prev} ${t}` : t));
+    };
+    rec.onend = () => setListening(false);
+    rec.onerror = () => setListening(false);
+    rec.start();
   };
 
   return (
     <div className="flex-1 flex flex-col min-h-0">
-      <div className="px-4 sm:px-6 py-2.5 flex items-center justify-between border-b border-transparent">
-        <select
-          value={chatModel}
-          onChange={(e) => onChangeChatModel(e.target.value)}
-          className={`px-3 py-1.5 rounded-xl text-xs font-medium outline-none cursor-pointer ${
-            darkMode
-              ? 'bg-[#1E1F20] text-zinc-200 border border-[#333537]'
-              : 'bg-zinc-100 text-zinc-800 border border-zinc-200'
-          }`}
-        >
-          {CHAT_MODELS.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.label}
-            </option>
-          ))}
-        </select>
+      <div className="px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <select
+            value={chatModel}
+            onChange={(e) => onChangeChatModel(e.target.value)}
+            className={`px-3 py-1.5 rounded-xl text-xs font-medium outline-none cursor-pointer ${
+              darkMode ? 'bg-[#1E1F20] text-zinc-200 border border-[#333537]' : 'bg-zinc-100 text-zinc-800 border border-zinc-200'
+            }`}
+          >
+            {CHAT_MODELS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+          </select>
+          {activeGem !== 'default' && (
+            <span className="px-2.5 py-1 rounded-full text-[11px] bg-[#8AB4F8]/15 text-[#8AB4F8] border border-[#8AB4F8]/30">
+              {GEM_PERSONAS[activeGem].name}
+            </span>
+          )}
+        </div>
 
         <button
           onClick={onSwitchToWhisk}
           className="px-3 py-1.5 rounded-full text-xs font-medium bg-purple-500/15 text-purple-300 border border-purple-500/30 hover:bg-purple-500/25 flex items-center gap-1.5 transition"
         >
-          <Layers className="w-3.5 h-3.5" />
-          Open Whisk Studio
+          <Layers className="w-3.5 h-3.5" /> Whisk Studio
         </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-6">
+      <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4">
         <div className="max-w-3xl mx-auto">
           {messages.length === 0 ? (
-            <div className="pt-8 pb-8 space-y-10">
+            <div className="pt-6 pb-8 space-y-8">
               <div>
                 <h1 className="text-4xl sm:text-5xl font-semibold tracking-tight">
                   <span className="gemini-gradient-text">Hello, {firstName}</span>
                 </h1>
-                <p className="text-xl sm:text-2xl text-zinc-500 mt-2 font-normal">
-                  How can I help you create today?
-                </p>
+                <p className="text-xl sm:text-2xl text-zinc-500 mt-2 font-normal">How can I help you create today?</p>
               </div>
 
-              <div
-                className={`grid gap-3 ${
-                  isDesktopView
-                    ? 'grid-cols-4'
-                    : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'
-                }`}
-              >
+              <div className={`grid gap-3 ${isDesktopView ? 'grid-cols-4' : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'}`}>
                 {STARTER_PROMPTS.map((item) => (
                   <button
                     key={item.title}
                     onClick={() => handleSend(item.prompt, item.imageMode)}
                     className={`text-left p-4 rounded-2xl border transition flex flex-col justify-between gap-4 ${
-                      darkMode
-                        ? 'bg-[#1E1F20] border-[#333537] hover:bg-[#282A2C]'
-                        : 'bg-zinc-50 border-zinc-200 hover:bg-zinc-100'
+                      darkMode ? 'bg-[#1E1F20] border-[#333537] hover:bg-[#282A2C]' : 'bg-zinc-50 border-zinc-200 hover:bg-zinc-100'
                     }`}
                   >
-                    <span className="text-xs font-medium leading-relaxed">
-                      {item.prompt}
-                    </span>
+                    <span className="text-xs font-medium leading-relaxed">{item.prompt}</span>
                     <span className="inline-flex items-center gap-1 text-[11px] text-[#8AB4F8]">
-                      {item.imageMode ? (
-                        <>
-                          <Wand2 className="w-3.5 h-3.5" /> Image Gen
-                        </>
-                      ) : (
-                        <>
-                          <Sparkles className="w-3.5 h-3.5" /> Try prompt
-                        </>
-                      )}
+                      {item.imageMode ? <><Wand2 className="w-3.5 h-3.5" /> Image Gen</> : <><Sparkles className="w-3.5 h-3.5" /> Try prompt</>}
                     </span>
                   </button>
                 ))}
-
                 <button
                   onClick={onSwitchToWhisk}
                   className={`text-left p-4 rounded-2xl border transition flex flex-col justify-between gap-4 ${
-                    darkMode
-                      ? 'bg-[#1E1F20] border-purple-500/30 hover:bg-purple-500/10'
-                      : 'bg-purple-50 border-purple-200 hover:bg-purple-100'
+                    darkMode ? 'bg-[#1E1F20] border-purple-500/30 hover:bg-purple-500/10' : 'bg-purple-50 border-purple-200 hover:bg-purple-100'
                   }`}
                 >
-                  <span className="text-xs font-medium leading-relaxed">
-                    Mix a Subject, Scene &amp; Style with reference images in Whisk Studio.
-                  </span>
+                  <span className="text-xs font-medium leading-relaxed">Mix a Subject, Scene &amp; Style with reference locks in Whisk Studio.</span>
                   <span className="inline-flex items-center gap-1 text-[11px] text-purple-400 font-semibold">
                     <Layers className="w-3.5 h-3.5" /> Launch Whisk
                   </span>
@@ -273,114 +272,137 @@ export function ChatView({
             </div>
           ) : (
             <div className="space-y-6">
-              {messages.map((msg) => (
-                <div
-                  key={msg.id}
-                  className={`flex gap-3.5 ${
-                    msg.role === 'user' ? 'justify-end' : 'justify-start'
-                  }`}
-                >
-                  {msg.role === 'model' && (
-                    <div className="w-8 h-8 rounded-full bg-[#1E1F20] border border-[#333537] flex items-center justify-center shrink-0 mt-1">
-                      <GeminiSparkle className="w-4 h-4" />
-                    </div>
-                  )}
-
-                  <div
-                    className={`max-w-[85%] rounded-3xl px-4 py-3 text-sm leading-relaxed space-y-3 ${
-                      msg.role === 'user'
-                        ? darkMode
-                          ? 'bg-[#282A2C] text-white'
-                          : 'bg-blue-600 text-white'
-                        : msg.isError
-                        ? 'bg-red-500/10 border border-red-500/30 text-red-300'
-                        : ''
-                    }`}
-                  >
-                    {msg.text && (
-                      <div className="whitespace-pre-wrap break-words">{msg.text}</div>
-                    )}
-
-                    {msg.images && msg.images.length > 0 && (
-                      <div className="space-y-2">
-                        {msg.images.map((img, i) => (
-                          <div
-                            key={i}
-                            className="rounded-2xl overflow-hidden border border-white/10 bg-black/30 max-w-md"
-                          >
-                            <img
-                              src={img.previewUrl}
-                              alt="Attachment"
-                              className="w-full max-h-96 object-contain"
-                            />
-                            {msg.role === 'model' && (
-                              <div className="p-2 flex items-center gap-2 bg-black/40">
-                                <button
-                                  onClick={() => downloadImage(img, `gemini-${i}.png`)}
-                                  className="px-3 py-1 rounded-full bg-white/10 hover:bg-white/20 text-xs flex items-center gap-1 text-white"
-                                >
-                                  <Download className="w-3 h-3" />
-                                  Save / Share
-                                </button>
-                                <button
-                                  onClick={() => onOpenWhiskWithImage(img)}
-                                  className="px-3 py-1 rounded-full bg-purple-500/20 hover:bg-purple-500/35 text-xs flex items-center gap-1 text-purple-200"
-                                >
-                                  <Layers className="w-3 h-3" />
-                                  Remix in Whisk
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        ))}
+              <input ref={editFileRef} type="file" accept="image/png,image/jpeg,image/webp" multiple className="hidden" onChange={(e) => handleAttach(e, true)} />
+              {messages.map((msg, idx) => {
+                const isEditing = editingMsgId === msg.id;
+                return (
+                  <div key={msg.id} className={`flex gap-3 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                    {msg.role === 'model' && (
+                      <div className="w-8 h-8 rounded-full bg-[#1E1F20] border border-[#333537] flex items-center justify-center shrink-0 mt-1">
+                        <GeminiSparkle className="w-4 h-4" />
                       </div>
                     )}
+                    <div className={`max-w-[88%] space-y-2 ${msg.role === 'user' ? 'items-end flex flex-col' : ''}`}>
+                      {isEditing ? (
+                        <div className={`w-full min-w-[260px] sm:min-w-[420px] rounded-3xl border p-3 space-y-3 ${darkMode ? 'bg-[#1E1F20] border-[#8AB4F8]' : 'bg-zinc-100 border-blue-500'}`}>
+                          {editDraftImages.length > 0 && (
+                            <div className="flex flex-wrap gap-2">
+                              {editDraftImages.map((img, i) => (
+                                <div key={i} className="relative">
+                                  <img src={img.previewUrl} alt="Edit attachment" className="w-16 h-16 rounded-xl object-cover border border-white/15" />
+                                  <button onClick={() => setEditDraftImages((p) => p.filter((_, index) => index !== i))} className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-black text-white flex items-center justify-center">
+                                    <X className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                          <textarea rows={3} autoFocus value={editDraftText} onChange={(e) => setEditDraftText(e.target.value)} className="w-full bg-transparent text-sm outline-none resize-none" />
+                          <div className="flex items-center justify-between gap-2">
+                            <button onClick={() => editFileRef.current?.click()} className="px-2.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs flex items-center gap-1">
+                              <ImagePlus className="w-3.5 h-3.5" /> Add / Change Image
+                            </button>
+                            <div className="flex items-center gap-2">
+                              <button onClick={() => setEditingMsgId(null)} className="px-3 py-1.5 rounded-full text-xs text-zinc-400 hover:text-white">Cancel</button>
+                              <button onClick={() => submitEditedMessage(idx)} className="px-4 py-1.5 rounded-full bg-[#8AB4F8] text-zinc-950 text-xs font-semibold">Update</button>
+                            </div>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <div className={`rounded-3xl px-4 py-3 text-sm leading-relaxed space-y-3 ${
+                            msg.role === 'user'
+                              ? darkMode ? 'bg-[#282A2C] text-white' : 'bg-blue-600 text-white'
+                              : msg.isError ? 'bg-red-500/10 border border-red-500/30 text-red-300' : ''
+                          }`}>
+                            {msg.images && msg.images.length > 0 && (
+                              <div className="space-y-2">
+                                {msg.images.map((img, i) => (
+                                  <div key={i} className="rounded-2xl overflow-hidden border border-white/10 bg-black/30 max-w-md">
+                                    <img src={img.previewUrl} alt="Attachment" className="w-full max-h-96 object-contain" />
+                                    {msg.role === 'model' && (
+                                      <div className="p-2 flex flex-wrap items-center gap-2 bg-black/40">
+                                        <button onClick={() => downloadImage(img, `gemini-${i}.png`)} className="px-3 py-1 rounded-full bg-white/10 hover:bg-white/20 text-xs flex items-center gap-1 text-white">
+                                          <Download className="w-3 h-3" /> Save / Share
+                                        </button>
+                                        <button onClick={() => onOpenWhiskWithImage(img)} className="px-3 py-1 rounded-full bg-purple-500/20 hover:bg-purple-500/35 text-xs flex items-center gap-1 text-purple-200">
+                                          <Layers className="w-3 h-3" /> Remix in Whisk
+                                        </button>
+                                        {msg.seedUsed !== undefined && (
+                                          <button onClick={() => { setSeedInput(String(msg.seedUsed)); setLockSeed(true); }} className="px-2.5 py-1 rounded-full bg-blue-500/20 text-[11px] text-blue-200 flex items-center gap-1">
+                                            <Lock className="w-3 h-3" /> Seed: {msg.seedUsed}
+                                          </button>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                            {msg.text && <div className="whitespace-pre-wrap break-words">{msg.text}</div>}
+                          </div>
+
+                          <div className="flex items-center gap-1 px-1 text-zinc-500">
+                            {msg.role === 'user' ? (
+                              <>
+                                <button onClick={() => startEditingMessage(msg)} className="p-1.5 rounded-full hover:bg-white/10 hover:text-white transition text-xs flex items-center gap-1" title="Edit">
+                                  <Pencil className="w-3.5 h-3.5" /> Edit
+                                </button>
+                                <button onClick={() => handleCopy(msg.id, msg.text)} className="p-1.5 rounded-full hover:bg-white/10 hover:text-white transition" title="Copy">
+                                  {copiedId === msg.id ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                                </button>
+                              </>
+                            ) : (
+                              <>
+                                <button onClick={() => handleCopy(msg.id, msg.text)} className="p-1.5 rounded-full hover:bg-white/10 hover:text-white transition" title="Copy">
+                                  {copiedId === msg.id ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                                </button>
+                                <button onClick={() => handleRegenerateResponse(idx)} disabled={isSending} className="p-1.5 rounded-full hover:bg-white/10 hover:text-white transition disabled:opacity-40" title="Regenerate">
+                                  <RotateCcw className="w-3.5 h-3.5" />
+                                </button>
+                                <button onClick={() => handleSpeak(msg.text)} className="p-1.5 rounded-full hover:bg-white/10 hover:text-white transition" title="Listen">
+                                  <Volume2 className="w-3.5 h-3.5" />
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </>
+                      )}
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
               <div ref={bottomRef} />
             </div>
           )}
         </div>
       </div>
 
-      <div className="px-4 sm:px-6 pb-5 pt-2">
+      <div className="px-4 sm:px-6 safe-bottom pt-2">
         <div className="max-w-3xl mx-auto">
-          <input
-            ref={fileRef}
-            type="file"
-            accept="image/png,image/jpeg,image/webp"
-            multiple
-            className="hidden"
-            onChange={handleAttach}
-          />
-
-          <div
-            className={`rounded-3xl border p-3 transition ${
-              darkMode
-                ? 'bg-[#1E1F20] border-[#333537] focus-within:border-[#8AB4F8]/60'
-                : 'bg-zinc-100 border-zinc-300 focus-within:border-blue-500'
-            }`}
-          >
+          <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" multiple className="hidden" onChange={(e) => handleAttach(e, false)} />
+          <div className={`rounded-3xl border p-3 transition ${darkMode ? 'bg-[#1E1F20] border-[#333537] focus-within:border-[#8AB4F8]/60' : 'bg-zinc-100 border-zinc-300 focus-within:border-blue-500'}`}>
             {attachments.length > 0 && (
-              <div className="flex flex-wrap gap-2 mb-2.5 px-1">
+              <div className="flex flex-wrap items-center gap-2 mb-2.5 px-1">
                 {attachments.map((att, idx) => (
-                  <div key={idx} className="relative group">
-                    <img
-                      src={att.previewUrl}
-                      alt="Upload preview"
-                      className="w-14 h-14 rounded-xl object-cover border border-white/15"
-                    />
-                    <button
-                      onClick={() =>
-                        setAttachments((prev) => prev.filter((_, i) => i !== idx))
-                      }
-                      className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-black text-white flex items-center justify-center"
-                    >
+                  <div key={idx} className="relative">
+                    <img src={att.previewUrl} alt="Upload" className="w-14 h-14 rounded-xl object-cover border border-white/15" />
+                    <button onClick={() => setAttachments((prev) => prev.filter((_, i) => i !== idx))} className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-black text-white flex items-center justify-center">
                       <X className="w-3 h-3" />
                     </button>
                   </div>
                 ))}
+                {isImageGenMode && (
+                  <button
+                    onClick={() => setLockRefImage((v) => !v)}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-medium border flex items-center gap-1 ${
+                      lockRefImage ? 'bg-amber-500/20 text-amber-300 border-amber-500/40' : 'border-white/15 text-zinc-400'
+                    }`}
+                  >
+                    {lockRefImage ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+                    {lockRefImage ? 'Reference Locked' : 'Loose Reference'}
+                  </button>
+                )}
               </div>
             )}
 
@@ -394,71 +416,68 @@ export function ChatView({
                   handleSend();
                 }
               }}
-              placeholder={
-                isImageGenMode
-                  ? 'Describe the image you want to generate...'
-                  : 'Ask Gemini anything...'
-              }
+              placeholder={isImageGenMode ? 'Describe the image you want to generate...' : 'Ask Gemini anything...'}
               className="w-full bg-transparent px-2 py-1.5 text-sm outline-none resize-none placeholder:text-zinc-500 max-h-40"
             />
 
+            {isImageGenMode && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-2 pb-1 px-1">
+                <select value={imageModel} onChange={(e) => onChangeImageModel(e.target.value)} className="px-2.5 py-1 rounded-full text-[11px] bg-[#131314] border border-[#333537] outline-none">
+                  {IMAGE_MODELS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+                </select>
+                <select value={aspectRatio} onChange={(e) => setAspectRatio(e.target.value as AspectRatio)} className="px-2.5 py-1 rounded-full text-[11px] bg-[#131314] border border-[#333537] outline-none">
+                  <option value="1:1">1:1</option>
+                  <option value="16:9">16:9</option>
+                  <option value="9:16">9:16</option>
+                  <option value="4:3">4:3</option>
+                  <option value="3:4">3:4</option>
+                </select>
+                <div className="flex items-center gap-1 bg-[#131314] border border-[#333537] rounded-full px-2 py-0.5">
+                  <span className="text-[10px] text-zinc-500">Seed</span>
+                  <input type="number" value={seedInput} onChange={(e) => setSeedInput(e.target.value)} placeholder="Auto" className="w-20 bg-transparent text-[11px] outline-none" />
+                  <button onClick={() => setSeedInput(String(Math.floor(Math.random() * 99999999)))} className="text-zinc-400 hover:text-white"><Dices className="w-3 h-3" /></button>
+                  <button onClick={() => setLockSeed((s) => !s)} className={lockSeed ? 'text-[#8AB4F8]' : 'text-zinc-500'}>
+                    {lockSeed ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+                  </button>
+                </div>
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => fileRef.current?.click()}
-                  title="Attach image"
-                  className="p-2 rounded-full hover:bg-white/10 text-zinc-400 hover:text-white transition"
-                >
+              <div className="flex items-center gap-1.5">
+                <button onClick={() => fileRef.current?.click()} className="p-2 rounded-full hover:bg-white/10 text-zinc-400 hover:text-white transition" title="Attach image">
                   <ImagePlus className="w-4 h-4" />
                 </button>
-
+                <button onClick={handleVoiceInput} className={`p-2 rounded-full transition ${listening ? 'bg-red-500/20 text-red-400 animate-pulse' : 'hover:bg-white/10 text-zinc-400 hover:text-white'}`} title="Voice input">
+                  <Mic className="w-4 h-4" />
+                </button>
                 <button
                   onClick={() => setIsImageGenMode((v) => !v)}
                   className={`px-3 py-1.5 rounded-full text-xs font-medium flex items-center gap-1.5 transition border ${
-                    isImageGenMode
-                      ? 'bg-[#8AB4F8]/20 text-[#8AB4F8] border-[#8AB4F8]/50'
-                      : 'border-transparent hover:bg-white/10 text-zinc-400'
+                    isImageGenMode ? 'bg-[#8AB4F8]/20 text-[#8AB4F8] border-[#8AB4F8]/50' : 'border-transparent hover:bg-white/10 text-zinc-400'
                   }`}
                 >
-                  <Wand2 className="w-3.5 h-3.5" />
-                  Create image
+                  <Wand2 className="w-3.5 h-3.5" /> Create image
                 </button>
-
-                {isImageGenMode && (
-                  <select
-                    value={aspectRatio}
-                    onChange={(e) => setAspectRatio(e.target.value as AspectRatio)}
-                    className="px-2.5 py-1 rounded-full text-xs bg-[#131314] border border-[#333537] outline-none"
-                  >
-                    <option value="1:1">1:1</option>
-                    <option value="16:9">16:9</option>
-                    <option value="9:16">9:16</option>
-                    <option value="4:3">4:3</option>
-                    <option value="3:4">3:4</option>
-                  </select>
-                )}
               </div>
 
-              <button
-                onClick={() => handleSend()}
-                disabled={isSending || (!input.trim() && attachments.length === 0)}
-                className="p-2.5 rounded-full bg-[#8AB4F8] text-zinc-950 hover:opacity-90 disabled:opacity-35 transition"
-              >
-                {isSending ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
+              {isSending ? (
+                <button onClick={handleStop} title="Stop" className="p-2.5 rounded-full bg-red-500/20 text-red-300 border border-red-500/40 hover:bg-red-500/30 transition">
+                  <Square className="w-4 h-4 fill-current" />
+                </button>
+              ) : (
+                <button onClick={() => handleSend()} disabled={!input.trim() && attachments.length === 0} className="p-2.5 rounded-full bg-[#8AB4F8] text-zinc-950 hover:opacity-90 disabled:opacity-35 transition">
                   <Send className="w-4 h-4" />
-                )}
-              </button>
+                </button>
+              )}
             </div>
           </div>
 
           <p className="text-[11px] text-center text-zinc-500 mt-2">
-            Gemini can make mistakes. • Created by{' '}
-            <span className="font-semibold text-[#8AB4F8]">NAHIM</span>
+            Gemini can make mistakes. • Created by <span className="font-semibold text-[#8AB4F8]">NAHIM</span>
           </p>
         </div>
       </div>
     </div>
   );
-          }
+}
