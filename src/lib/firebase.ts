@@ -11,6 +11,7 @@ import {
   Auth,
   User,
 } from 'firebase/auth';
+import { getFirestore, Firestore } from 'firebase/firestore';
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -30,26 +31,24 @@ export const isFirebaseConfigured = Boolean(
 
 let app: FirebaseApp | null = null;
 let auth: Auth | null = null;
+export let db: Firestore | null = null;
 
 if (isFirebaseConfigured) {
   app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
   auth = getAuth(app);
+  db = getFirestore(app);
 }
 
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export async function signInWithGoogle(): Promise<User> {
-  if (!auth) {
-    throw new Error('Firebase is not configured.');
-  }
+  if (!auth) throw new Error('Firebase is not configured.');
 
   if (Capacitor.isNativePlatform()) {
     const nativeResult = await FirebaseAuthentication.signInWithGoogle();
     const idToken = nativeResult.credential?.idToken;
-    if (!idToken) {
-      throw new Error('Google Sign-In did not return an ID token.');
-    }
+    if (!idToken) throw new Error('Google Sign-In did not return an ID token.');
     const credential = GoogleAuthProvider.credential(idToken);
     const userCred = await signInWithCredential(auth, credential);
     return userCred.user;
@@ -60,9 +59,7 @@ export async function signInWithGoogle(): Promise<User> {
 }
 
 export async function getFirebaseIdToken(): Promise<string> {
-  if (!auth?.currentUser) {
-    throw new Error('Please sign in first.');
-  }
+  if (!auth?.currentUser) throw new Error('Please sign in first.');
   return auth.currentUser.getIdToken();
 }
 
@@ -70,9 +67,7 @@ export async function signOutUser(): Promise<void> {
   if (Capacitor.isNativePlatform()) {
     await FirebaseAuthentication.signOut();
   }
-  if (auth) {
-    await signOut(auth);
-  }
+  if (auth) await signOut(auth);
 }
 
 export function subscribeToAuth(callback: (user: User | null) => void): () => void {
