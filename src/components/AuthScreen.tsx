@@ -113,7 +113,11 @@ export function AuthScreen() {
           <ShieldCheck className="w-3.5 h-3.5" />
           Secured by Firebase Authentication
         </div>
+
+        <div className="mt-2 text-center text-[11px] text-zinc-400 tracking-wide">
+          Created by <span className="font-semibold gemini-gradient-text">NAHIM</span>
+        </div>
       </div>
     </div>
   );
-  }
+}
