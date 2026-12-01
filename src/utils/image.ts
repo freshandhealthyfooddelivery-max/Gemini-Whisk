@@ -1,7 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
-import { ImageAttachment, ResolutionTier } from '../types';
+import { ImageAdjustments, ImageAttachment, ResolutionTier } from '../types';
 
 const TIER_MAX_EDGE: Record<ResolutionTier, number> = {
   HD: 1280,
@@ -50,18 +50,26 @@ export async function fileToOptimizedAttachment(
   });
 }
 
-async function upscaleAttachmentIfNeeded(
+async function renderFinalAttachment(
   attachment: ImageAttachment,
-  tier: ResolutionTier = 'FHD'
+  tier: ResolutionTier = 'FHD',
+  adjustments?: ImageAdjustments
 ): Promise<ImageAttachment> {
   const targetEdge = TIER_MAX_EDGE[tier] || 1920;
+  const hasFilters =
+    adjustments &&
+    (adjustments.brightness !== 100 ||
+      adjustments.contrast !== 100 ||
+      adjustments.saturate !== 100 ||
+      adjustments.warmth !== 0);
+
   return new Promise((resolve) => {
     const img = new Image();
     img.onload = () => {
       const currentMax = Math.max(img.width, img.height);
-      if (currentMax >= targetEdge) return resolve(attachment);
+      if (currentMax >= targetEdge && !hasFilters) return resolve(attachment);
 
-      const scale = targetEdge / currentMax;
+      const scale = Math.max(1, targetEdge / currentMax);
       const tryRender = (maxLimit: number): ImageAttachment => {
         const clampedScale = Math.min(scale, maxLimit / currentMax);
         const w = Math.round(img.width * clampedScale);
@@ -73,6 +81,9 @@ async function upscaleAttachmentIfNeeded(
         if (!ctx) return attachment;
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'high';
+        if (adjustments) {
+          ctx.filter = `brightness(${adjustments.brightness}%) contrast(${adjustments.contrast}%) saturate(${adjustments.saturate}%) sepia(${Math.max(0, adjustments.warmth)}%)`;
+        }
         ctx.drawImage(img, 0, 0, w, h);
         const url = canvas.toDataURL('image/png');
         return { mimeType: 'image/png', data: url.split(',')[1], previewUrl: url };
@@ -96,9 +107,10 @@ async function upscaleAttachmentIfNeeded(
 export async function downloadImage(
   attachment: ImageAttachment,
   filename = 'gemini-creation.png',
-  tier: ResolutionTier = 'FHD'
+  tier: ResolutionTier = 'FHD',
+  adjustments?: ImageAdjustments
 ) {
-  const ready = await upscaleAttachmentIfNeeded(attachment, tier);
+  const ready = await renderFinalAttachment(attachment, tier, adjustments);
 
   if (Capacitor.isNativePlatform()) {
     const saved = await Filesystem.writeFile({
@@ -116,4 +128,4 @@ export async function downloadImage(
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-}
+              }
