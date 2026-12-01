@@ -1,5 +1,6 @@
-export type AppMode = 'chat' | 'whisk';
-export type AspectRatio = '1:1' | '16:9' | '9:16' | '4:3' | '3:4';
+export type AppMode = 'chat' | 'whisk' | 'gallery';
+export type AspectRatio = '1:1' | '16:9' | '9:16' | '4:3' | '3:4' | '21:9' | '3:2' | '2:3' | '4:5';
+export type ResolutionTier = 'HD' | 'FHD' | 'UHD' | '2K' | '4K' | '8K';
 export type WhiskCategory = 'subject' | 'scene' | 'style';
 export type GemId = 'default' | 'coding' | 'writer' | 'translator' | 'prompt_pro';
 
@@ -18,7 +19,8 @@ export interface ChatMessage {
   isError?: boolean;
   modelUsed?: string;
   seedUsed?: number;
-  feedback?: 'up' | 'down';
+  resolutionTier?: ResolutionTier;
+  aspectRatio?: AspectRatio;
 }
 
 export interface ChatSession {
@@ -44,6 +46,7 @@ export interface WhiskGeneration {
   caption: string;
   promptSummary: string;
   aspectRatio: AspectRatio;
+  resolutionTier?: ResolutionTier;
   model: string;
   seed?: number;
   createdAt: number;
