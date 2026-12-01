@@ -1,8 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { User } from 'firebase/auth';
 import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
-import { Menu, KeyRound, Smartphone, Monitor } from 'lucide-react';
+import { Menu, KeyRound, Smartphone, Monitor, Download, Layers } from 'lucide-react';
 import { signOutUser, subscribeToAuth } from './lib/firebase';
 import {
   deleteChatSessionFromCloud, deleteWhiskGenerationFromCloud,
@@ -10,7 +10,8 @@ import {
   syncChatSessionToCloud, syncWhiskGenerationToCloud,
 } from './lib/backup';
 import { isBackendConfigured } from './services/gemini';
-import { AppMode, ChatMessage, ChatSession, GemId, ImageAttachment, WhiskGeneration } from './types';
+import { downloadImage } from './utils/image';
+import { AppMode, AspectRatio, ChatMessage, ChatSession, GemId, ImageAttachment, ResolutionTier, WhiskGeneration } from './types';
 import { AuthScreen } from './components/AuthScreen';
 import { Sidebar } from './components/Sidebar';
 import { ChatView } from './components/ChatView';
@@ -30,11 +31,11 @@ export default function App() {
   const [darkMode, setDarkMode] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
-  const [apiKey, setApiKey] = useState(
-    () => localStorage.getItem('gemini_api_key') || import.meta.env.VITE_GEMINI_API_KEY || ''
-  );
+  const [apiKey, setApiKey] = useState(() => localStorage.getItem('gemini_api_key') || import.meta.env.VITE_GEMINI_API_KEY || '');
   const [chatModel, setChatModel] = useState('gemini-3.5-flash-lite');
   const [imageModel, setImageModel] = useState('flux-2-klein-4b');
+  const [resolutionTier, setResolutionTier] = useState<ResolutionTier>('FHD');
+  const [aspectRatio, setAspectRatio] = useState<AspectRatio>('1:1');
 
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
@@ -63,16 +64,14 @@ export default function App() {
     const listener = CapApp.addListener('backButton', () => {
       if (settingsOpen) setSettingsOpen(false);
       else if (!isDesktopView && sidebarOpen) setSidebarOpen(false);
-      else if (mode === 'whisk') setMode('chat');
+      else if (mode !== 'chat') setMode('chat');
       else CapApp.exitApp();
     });
     return () => { listener.then((l) => l.remove()); };
   }, [mode, settingsOpen, sidebarOpen, isDesktopView]);
 
   useEffect(() => {
-    if (!user) {
-      setSessions([]); setWhiskHistory([]); setActiveSessionId(null); return;
-    }
+    if (!user) { setSessions([]); setWhiskHistory([]); setActiveSessionId(null); return; }
     let localChats: ChatSession[] = [];
     let localWhisk: WhiskGeneration[] = [];
     try {
@@ -87,10 +86,7 @@ export default function App() {
     setWhiskHistory(localWhisk);
 
     (async () => {
-      const [cloudChats, cloudWhisk] = await Promise.all([
-        loadChatSessionsFromCloud(user.uid),
-        loadWhiskFromCloud(user.uid),
-      ]);
+      const [cloudChats, cloudWhisk] = await Promise.all([loadChatSessionsFromCloud(user.uid), loadWhiskFromCloud(user.uid)]);
       if (cloudChats && cloudChats.length > 0) {
         const mergedMap = new Map<string, ChatSession>();
         [...localChats, ...cloudChats].forEach((c) => {
@@ -115,6 +111,17 @@ export default function App() {
     if (darkMode) document.documentElement.classList.add('dark');
     else document.documentElement.classList.remove('dark');
   }, [darkMode]);
+
+  const galleryItems = useMemo(() => {
+    const items: Array<{ id: string; image: ImageAttachment; title: string; seed?: number; tier: ResolutionTier; createdAt: number }> = [];
+    whiskHistory.forEach((w) => items.push({ id: w.id, image: w.image, title: w.promptSummary, seed: w.seed, tier: w.resolutionTier || 'FHD', createdAt: w.createdAt }));
+    sessions.forEach((s) => s.messages.forEach((m) => {
+      if (m.role === 'model' && m.images?.length) {
+        m.images.forEach((img, idx) => items.push({ id: `${m.id}_${idx}`, image: img, title: m.text || s.title, seed: m.seedUsed, tier: m.resolutionTier || 'FHD', createdAt: m.timestamp }));
+      }
+    }));
+    return items.sort((a, b) => b.createdAt - a.createdAt);
+  }, [whiskHistory, sessions]);
 
   const toggleViewMode = () => {
     const next = viewMode === 'mobile' ? 'desktop' : 'mobile';
@@ -160,23 +167,14 @@ export default function App() {
 
   const handleUpdateMessages = (messages: ChatMessage[], firstPrompt?: string) => {
     if (!activeSessionId) {
-      const newSession: ChatSession = {
-        id: crypto.randomUUID(),
-        title: (firstPrompt || 'New Chat').slice(0, 42),
-        messages,
-        updatedAt: Date.now(),
-        gemId: activeGem,
-      };
+      const newSession: ChatSession = { id: crypto.randomUUID(), title: (firstPrompt || 'New Chat').slice(0, 42), messages, updatedAt: Date.now(), gemId: activeGem };
       setActiveSessionId(newSession.id);
       persistSessions([newSession, ...sessions], newSession);
       return;
     }
     let updatedSession: ChatSession | undefined;
     const next = sessions.map((s) => {
-      if (s.id === activeSessionId) {
-        updatedSession = { ...s, messages, updatedAt: Date.now() };
-        return updatedSession;
-      }
+      if (s.id === activeSessionId) { updatedSession = { ...s, messages, updatedAt: Date.now() }; return updatedSession; }
       return s;
     });
     persistSessions(next, updatedSession);
@@ -202,15 +200,11 @@ export default function App() {
 
   const handleCloudSyncNow = async () => {
     if (!user) return;
-    await Promise.all([
-      ...sessions.map((s) => syncChatSessionToCloud(user.uid, s)),
-      ...whiskHistory.map((w) => syncWhiskGenerationToCloud(user.uid, w)),
-    ]);
+    await Promise.all([...sessions.map((s) => syncChatSessionToCloud(user.uid, s)), ...whiskHistory.map((w) => syncWhiskGenerationToCloud(user.uid, w))]);
   };
 
   const handleExportBackup = () => {
-    const payload = JSON.stringify({ sessions, whiskHistory }, null, 2);
-    const blob = new Blob([payload], { type: 'application/json' });
+    const blob = new Blob([JSON.stringify({ sessions, whiskHistory }, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -220,8 +214,7 @@ export default function App() {
   };
 
   const handleImportBackup = async (file: File) => {
-    const text = await file.text();
-    const parsed = JSON.parse(text) as { sessions?: ChatSession[]; whiskHistory?: WhiskGeneration[] };
+    const parsed = JSON.parse(await file.text()) as { sessions?: ChatSession[]; whiskHistory?: WhiskGeneration[] };
     if (parsed.sessions) {
       setSessions(parsed.sessions);
       if (user) localStorage.setItem(`gemini_chats_${user.uid}`, JSON.stringify(parsed.sessions));
@@ -232,14 +225,7 @@ export default function App() {
     }
   };
 
-  if (authLoading) {
-    return (
-      <div className="min-h-screen bg-[#131314] flex items-center justify-center text-zinc-400 text-sm">
-        Loading Gemini &amp; Whisk...
-      </div>
-    );
-  }
-
+  if (authLoading) return <div className="min-h-screen bg-[#131314] flex items-center justify-center text-zinc-400 text-sm">Loading Gemini &amp; Whisk...</div>;
   if (!user) return <AuthScreen />;
 
   const activeSession = sessions.find((s) => s.id === activeSessionId) ?? null;
@@ -251,61 +237,83 @@ export default function App() {
     >
       <Sidebar
         isOpen={sidebarOpen} isDesktopView={isDesktopView} onCloseMobile={() => setSidebarOpen(false)}
-        user={user} mode={mode} onSelectMode={setMode} sessions={sessions}
-        activeSessionId={activeSessionId}
-        onSelectSession={(id) => {
-          setActiveSessionId(id);
-          const found = sessions.find((s) => s.id === id);
-          if (found?.gemId) setActiveGem(found.gemId);
-        }}
+        user={user} mode={mode} onSelectMode={setMode} sessions={sessions} activeSessionId={activeSessionId}
+        onSelectSession={(id) => { setActiveSessionId(id); const found = sessions.find((s) => s.id === id); if (found?.gemId) setActiveGem(found.gemId); }}
         onNewChat={handleNewChat} onDeleteSession={handleDeleteSession} onTogglePinSession={handleTogglePinSession}
         activeGem={activeGem} onSelectGem={setActiveGem} onOpenSettings={() => setSettingsOpen(true)}
         onSignOut={signOutUser} darkMode={darkMode} onToggleDarkMode={() => setDarkMode((d) => !d)}
-        whiskCount={whiskHistory.length}
+        galleryCount={galleryItems.length}
       />
 
       <main className="flex-1 flex flex-col min-w-0">
         <header className={`safe-top min-h-[64px] px-4 pb-2 flex items-center justify-between border-b shrink-0 ${darkMode ? 'border-[#333537]/60' : 'border-zinc-200'}`}>
           <div className="flex items-center gap-3">
-            <button onClick={() => setSidebarOpen((o) => !o)} className="p-2 rounded-full hover:bg-black/10 dark:hover:bg-white/10 transition" title="Toggle sidebar">
-              <Menu className="w-5 h-5" />
-            </button>
-            <span className="font-display font-medium text-base">{mode === 'whisk' ? 'Whisk Studio' : 'Gemini'}</span>
+            <button onClick={() => setSidebarOpen((o) => !o)} className="p-2 rounded-full hover:bg-black/10 dark:hover:bg-white/10 transition"><Menu className="w-5 h-5" /></button>
+            <span className="font-display font-medium text-base">
+              {mode === 'whisk' ? 'Whisk Studio' : mode === 'gallery' ? 'Gallery' : 'Gemini'}
+            </span>
           </div>
 
           <div className="flex items-center gap-2">
-            <button
-              onClick={toggleViewMode}
-              className={`px-3 py-1.5 rounded-full text-xs font-medium border flex items-center gap-1.5 transition ${
-                isDesktopView ? 'bg-[#8AB4F8]/20 text-[#8AB4F8] border-[#8AB4F8]/50' : darkMode ? 'border-[#333537] text-zinc-300 hover:bg-white/10' : 'border-zinc-300 text-zinc-700 hover:bg-zinc-100'
-              }`}
-            >
+            <button onClick={toggleViewMode} className={`px-3 py-1.5 rounded-full text-xs font-medium border flex items-center gap-1.5 transition ${isDesktopView ? 'bg-[#8AB4F8]/20 text-[#8AB4F8] border-[#8AB4F8]/50' : darkMode ? 'border-[#333537] text-zinc-300' : 'border-zinc-300 text-zinc-700'}`}>
               {isDesktopView ? <><Monitor className="w-3.5 h-3.5" /> Desktop</> : <><Smartphone className="w-3.5 h-3.5" /> Mobile</>}
             </button>
-
             {!isBackendConfigured && !apiKey && (
-              <button onClick={() => setSettingsOpen(true)} className="px-3.5 py-1.5 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-300 text-xs font-medium flex items-center gap-1.5 hover:bg-amber-500/25 transition">
-                <KeyRound className="w-3.5 h-3.5" /> Add API Key
+              <button onClick={() => setSettingsOpen(true)} className="px-3.5 py-1.5 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-300 text-xs font-medium flex items-center gap-1.5">
+                <KeyRound className="w-3.5 h-3.5" /> Add Key
               </button>
             )}
           </div>
         </header>
 
-        {mode === 'chat' ? (
+        {mode === 'chat' && (
           <ChatView
             user={user} apiKey={apiKey} chatModel={chatModel} imageModel={imageModel}
+            resolutionTier={resolutionTier} aspectRatio={aspectRatio}
             onChangeChatModel={setChatModel} onChangeImageModel={setImageModel}
+            onChangeResolution={setResolutionTier} onChangeAspectRatio={setAspectRatio}
             session={activeSession} activeGem={activeGem} onUpdateMessages={handleUpdateMessages}
             onOpenWhiskWithImage={(img) => { setIncomingWhiskImage(img); setMode('whisk'); }}
             onSwitchToWhisk={() => setMode('whisk')} darkMode={darkMode} isDesktopView={isDesktopView}
           />
-        ) : (
+        )}
+
+        {mode === 'whisk' && (
           <WhiskStudio
-            apiKey={apiKey} imageModel={imageModel} onChangeImageModel={setImageModel}
+            apiKey={apiKey} imageModel={imageModel} resolutionTier={resolutionTier} aspectRatio={aspectRatio}
+            onChangeImageModel={setImageModel} onChangeResolution={setResolutionTier} onChangeAspectRatio={setAspectRatio}
             history={whiskHistory} onSaveGeneration={handleSaveWhiskGeneration} onDeleteGeneration={handleDeleteWhiskGeneration}
             incomingImage={incomingWhiskImage} onClearIncomingImage={() => setIncomingWhiskImage(null)}
             darkMode={darkMode} isDesktopView={isDesktopView}
           />
+        )}
+
+        {mode === 'gallery' && (
+          <div className="flex-1 overflow-y-auto px-4 sm:px-8 py-6 max-w-6xl w-full mx-auto space-y-4 safe-bottom">
+            <h1 className="text-2xl font-semibold">All Creations ({galleryItems.length}) • <span className="gemini-gradient-text">NAHIM</span></h1>
+            {galleryItems.length === 0 ? (
+              <p className="text-sm text-zinc-500">No images generated yet. Create one in Gemini Chat or Whisk Studio!</p>
+            ) : (
+              <div className={`grid gap-4 ${isDesktopView ? 'grid-cols-4' : 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4'}`}>
+                {galleryItems.map((item) => (
+                  <div key={item.id} className={`rounded-2xl border overflow-hidden flex flex-col ${darkMode ? 'bg-[#1E1F20] border-[#333537]' : 'bg-white border-zinc-200'}`}>
+                    <img src={item.image.previewUrl} alt={item.title} className="w-full aspect-square object-cover" />
+                    <div className="p-2.5 space-y-2 text-xs">
+                      <div className="truncate text-zinc-300">{item.title}</div>
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300">{item.tier}</span>
+                        {item.seed !== undefined && <span className="text-[10px] text-zinc-500">Seed: {item.seed}</span>}
+                      </div>
+                      <div className="flex gap-1.5">
+                        <button onClick={() => downloadImage(item.image, `nahim-${item.tier}.png`, item.tier)} className="flex-1 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center gap-1"><Download className="w-3 h-3" /> Save</button>
+                        <button onClick={() => { setIncomingWhiskImage(item.image); setMode('whisk'); }} className="flex-1 py-1.5 rounded-xl bg-purple-500/20 text-purple-200 flex items-center justify-center gap-1"><Layers className="w-3 h-3" /> Whisk</button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         )}
       </main>
 
@@ -314,8 +322,10 @@ export default function App() {
         apiKey={apiKey} onSaveApiKey={handleSaveApiKey}
         chatModel={chatModel} onChangeChatModel={setChatModel}
         imageModel={imageModel} onChangeImageModel={setImageModel}
+        resolutionTier={resolutionTier} onChangeResolution={setResolutionTier}
+        aspectRatio={aspectRatio} onChangeAspectRatio={setAspectRatio}
         onCloudSyncNow={handleCloudSyncNow} onExportBackup={handleExportBackup} onImportBackup={handleImportBackup}
       />
     </div>
   );
-         }
+}
