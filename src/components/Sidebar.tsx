@@ -4,8 +4,7 @@ import {
   Plus, MessageSquare, Layers, Settings, LogOut, Trash2, Sun, Moon,
   X, Pin, Sparkles, Cloud, Search, Image as ImageIcon,
 } from 'lucide-react';
-import { AppMode, ChatSession, GemId } from '../types';
-import { GEM_PERSONAS } from '../services/gemini';
+import { AppMode, ChatSession, CustomGem } from '../types';
 import { GeminiSparkle } from './GeminiSparkle';
 
 interface SidebarProps {
@@ -18,11 +17,12 @@ interface SidebarProps {
   sessions: ChatSession[];
   activeSessionId: string | null;
   onSelectSession: (id: string) => void;
-  onNewChat: (gemId?: GemId) => void;
+  onNewChat: (gemId?: string) => void;
   onDeleteSession: (id: string) => void;
   onTogglePinSession: (id: string) => void;
-  activeGem: GemId;
-  onSelectGem: (gemId: GemId) => void;
+  allGems: CustomGem[];
+  activeGemId: string;
+  onSelectGem: (gemId: string) => void;
   onOpenSettings: () => void;
   onSignOut: () => void;
   darkMode: boolean;
@@ -33,8 +33,8 @@ interface SidebarProps {
 export function Sidebar({
   isOpen, isDesktopView, onCloseMobile, user, mode, onSelectMode,
   sessions, activeSessionId, onSelectSession, onNewChat, onDeleteSession,
-  onTogglePinSession, activeGem, onSelectGem, onOpenSettings, onSignOut,
-  darkMode, onToggleDarkMode, galleryCount,
+  onTogglePinSession, allGems, activeGemId, onSelectGem, onOpenSettings,
+  onSignOut, darkMode, onToggleDarkMode, galleryCount,
 }: SidebarProps) {
   const [searchTerm, setSearchTerm] = useState('');
 
@@ -62,7 +62,7 @@ export function Sidebar({
           <div className="flex items-center gap-2.5">
             <GeminiSparkle className="w-6 h-6" />
             <span className="font-display font-semibold text-lg tracking-tight">Gemini</span>
-            <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-500/15 text-[#8AB4F8] font-medium">Pro</span>
+            <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-500/15 text-[#8AB4F8] font-medium">Ultra</span>
           </div>
           {!isDesktopView && (
             <button onClick={onCloseMobile} className="lg:hidden p-1.5 rounded-full hover:bg-black/10 dark:hover:bg-white/10">
@@ -110,21 +110,22 @@ export function Sidebar({
         </div>
 
         <div className="mt-3 px-3">
-          <div className="px-2 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-zinc-500 flex items-center gap-1">
-            <Sparkles className="w-3 h-3 text-[#C58AF9]" /> Gems
+          <div className="px-2 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-zinc-500 flex items-center justify-between">
+            <span className="flex items-center gap-1"><Sparkles className="w-3 h-3 text-[#C58AF9]" /> Gems</span>
+            <button onClick={() => { onOpenSettings(); if (!isDesktopView) onCloseMobile(); }} className="text-[10px] text-[#8AB4F8] hover:underline">+ Custom</button>
           </div>
           <div className="flex flex-wrap gap-1.5 px-1">
-            {(Object.keys(GEM_PERSONAS) as GemId[]).map((gid) => (
+            {allGems.map((gem) => (
               <button
-                key={gid}
-                onClick={() => { onSelectGem(gid); onSelectMode('chat'); if (!isDesktopView) onCloseMobile(); }}
+                key={gem.id}
+                onClick={() => { onSelectGem(gem.id); onSelectMode('chat'); if (!isDesktopView) onCloseMobile(); }}
                 className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition border ${
-                  activeGem === gid && mode === 'chat'
+                  activeGemId === gem.id && mode === 'chat'
                     ? 'bg-[#8AB4F8]/20 text-[#8AB4F8] border-[#8AB4F8]/50'
                     : darkMode ? 'bg-[#131314] border-[#333537] text-zinc-400 hover:text-white' : 'bg-white border-zinc-200 text-zinc-600'
                 }`}
               >
-                {GEM_PERSONAS[gid].badge}
+                {gem.badge}
               </button>
             ))}
           </div>
@@ -198,4 +199,4 @@ export function Sidebar({
       </aside>
     </>
   );
-                                                                                                                                             }
+        }
