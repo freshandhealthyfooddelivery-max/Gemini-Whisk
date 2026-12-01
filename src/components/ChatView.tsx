@@ -35,6 +35,7 @@ interface ChatViewProps {
   onOpenWhiskWithImage: (image: ImageAttachment) => void;
   onSwitchToWhisk: () => void;
   darkMode: boolean;
+  isDesktopView?: boolean;
 }
 
 const STARTER_PROMPTS = [
@@ -66,6 +67,7 @@ export function ChatView({
   onOpenWhiskWithImage,
   onSwitchToWhisk,
   darkMode,
+  isDesktopView = false,
 }: ChatViewProps) {
   const [input, setInput] = useState('');
   const [attachments, setAttachments] = useState<ImageAttachment[]>([]);
@@ -118,7 +120,7 @@ export function ChatView({
     const initialModelMsg: ChatMessage = {
       id: modelMsgId,
       role: 'model',
-      text: useImageGen ? 'Generating image with Nano Banana 2.1...' : 'Thinking...',
+      text: useImageGen ? 'Generating image...' : 'Thinking...',
       timestamp: Date.now(),
       modelUsed: useImageGen ? imageModel : chatModel,
     };
@@ -218,7 +220,13 @@ export function ChatView({
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div
+                className={`grid gap-3 ${
+                  isDesktopView
+                    ? 'grid-cols-4'
+                    : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'
+                }`}
+              >
                 {STARTER_PROMPTS.map((item) => (
                   <button
                     key={item.title}
@@ -388,7 +396,7 @@ export function ChatView({
               }}
               placeholder={
                 isImageGenMode
-                  ? 'Describe the image you want Gemini to generate...'
+                  ? 'Describe the image you want to generate...'
                   : 'Ask Gemini anything...'
               }
               className="w-full bg-transparent px-2 py-1.5 text-sm outline-none resize-none placeholder:text-zinc-500 max-h-40"
@@ -446,10 +454,11 @@ export function ChatView({
           </div>
 
           <p className="text-[11px] text-center text-zinc-500 mt-2">
-            Gemini can make mistakes. Double-check important info.
+            Gemini can make mistakes. • Created by{' '}
+            <span className="font-semibold text-[#8AB4F8]">NAHIM</span>
           </p>
         </div>
       </div>
     </div>
   );
-      }
+          }
