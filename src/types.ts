@@ -1,8 +1,23 @@
 export type AppMode = 'chat' | 'whisk' | 'gallery';
 export type AspectRatio = '1:1' | '16:9' | '9:16' | '4:3' | '3:4' | '21:9' | '3:2' | '2:3' | '4:5';
 export type ResolutionTier = 'HD' | 'FHD' | 'UHD' | '2K' | '4K' | '8K';
+export type RealismStyle = 'photo' | 'cinematic' | 'anime' | '3d' | 'art' | 'none';
 export type WhiskCategory = 'subject' | 'scene' | 'style';
-export type GemId = 'default' | 'coding' | 'writer' | 'translator' | 'prompt_pro';
+export type GemId = string;
+
+export interface CustomGem {
+  id: string;
+  name: string;
+  badge: string;
+  systemInstruction: string;
+}
+
+export interface ImageAdjustments {
+  brightness: number; // 100 default
+  contrast: number;   // 100 default
+  saturate: number;   // 100 default
+  warmth: number;     // 0 default
+}
 
 export interface ImageAttachment {
   mimeType: string;
@@ -21,6 +36,7 @@ export interface ChatMessage {
   seedUsed?: number;
   resolutionTier?: ResolutionTier;
   aspectRatio?: AspectRatio;
+  feedback?: 'up' | 'down';
 }
 
 export interface ChatSession {
