@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { User } from 'firebase/auth';
 import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
-import { Menu, KeyRound } from 'lucide-react';
+import { Menu, KeyRound, Smartphone, Monitor } from 'lucide-react';
 import { signOutUser, subscribeToAuth } from './lib/firebase';
 import { isBackendConfigured } from './services/gemini';
 import {
@@ -23,7 +23,11 @@ export default function App() {
   const [authLoading, setAuthLoading] = useState(true);
 
   const [mode, setMode] = useState<AppMode>('chat');
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [viewMode, setViewMode] = useState<'mobile' | 'desktop'>(
+    () => (localStorage.getItem('gemini_view_mode') as 'mobile' | 'desktop') || 'mobile'
+  );
+  const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
+  const [sidebarOpen, setSidebarOpen] = useState(() => viewMode === 'desktop');
   const [darkMode, setDarkMode] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
@@ -42,6 +46,18 @@ export default function App() {
   const [incomingWhiskImage, setIncomingWhiskImage] =
     useState<ImageAttachment | null>(null);
 
+  const isDesktopView = viewMode === 'desktop';
+  const desktopZoom =
+    isDesktopView && viewportWidth < 900
+      ? Math.max(0.42, Number((viewportWidth / 960).toFixed(2)))
+      : 1;
+
+  useEffect(() => {
+    const onResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
   useEffect(() => {
     const unsub = subscribeToAuth((firebaseUser) => {
       setUser(firebaseUser);
@@ -50,13 +66,12 @@ export default function App() {
     return () => unsub();
   }, []);
 
-  // Android Hardware Back Button handling
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
     const listener = CapApp.addListener('backButton', () => {
       if (settingsOpen) {
         setSettingsOpen(false);
-      } else if (sidebarOpen) {
+      } else if (!isDesktopView && sidebarOpen) {
         setSidebarOpen(false);
       } else if (mode === 'whisk') {
         setMode('chat');
@@ -67,7 +82,7 @@ export default function App() {
     return () => {
       listener.then((l) => l.remove());
     };
-  }, [mode, settingsOpen, sidebarOpen]);
+  }, [mode, settingsOpen, sidebarOpen, isDesktopView]);
 
   useEffect(() => {
     if (!user) {
@@ -100,6 +115,13 @@ export default function App() {
       document.documentElement.classList.remove('dark');
     }
   }, [darkMode]);
+
+  const toggleViewMode = () => {
+    const next = viewMode === 'mobile' ? 'desktop' : 'mobile';
+    setViewMode(next);
+    localStorage.setItem('gemini_view_mode', next);
+    setSidebarOpen(next === 'desktop');
+  };
 
   const persistSessions = (next: ChatSession[]) => {
     setSessions(next);
@@ -160,7 +182,7 @@ export default function App() {
       try {
         localStorage.setItem(`gemini_whisk_${user.uid}`, JSON.stringify(next));
       } catch {
-        // localStorage quota exceeded; keep in memory
+        // quota exceeded
       }
     }
   };
@@ -182,12 +204,21 @@ export default function App() {
 
   return (
     <div
+      style={
+        desktopZoom !== 1
+          ? ({
+              zoom: desktopZoom,
+              height: `${100 / desktopZoom}vh`,
+            } as React.CSSProperties)
+          : undefined
+      }
       className={`h-screen flex overflow-hidden ${
-        darkMode ? 'bg-[#131314] text-[#E3E3E3]' : 'bg-white text-zinc-900'
-      }`}
+        isDesktopView && viewportWidth < 900 ? 'min-w-[960px]' : ''
+      } ${darkMode ? 'bg-[#131314] text-[#E3E3E3]' : 'bg-white text-zinc-900'}`}
     >
       <Sidebar
         isOpen={sidebarOpen}
+        isDesktopView={isDesktopView}
         onCloseMobile={() => setSidebarOpen(false)}
         user={user}
         mode={mode}
@@ -222,15 +253,41 @@ export default function App() {
             </span>
           </div>
 
-          {!isBackendConfigured && !apiKey && (
+          <div className="flex items-center gap-2">
             <button
-              onClick={() => setSettingsOpen(true)}
-              className="px-3.5 py-1.5 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-300 text-xs font-medium flex items-center gap-1.5 hover:bg-amber-500/25 transition"
+              onClick={toggleViewMode}
+              className={`px-3 py-1.5 rounded-full text-xs font-medium border flex items-center gap-1.5 transition ${
+                isDesktopView
+                  ? 'bg-[#8AB4F8]/20 text-[#8AB4F8] border-[#8AB4F8]/50'
+                  : darkMode
+                  ? 'border-[#333537] text-zinc-300 hover:bg-white/10'
+                  : 'border-zinc-300 text-zinc-700 hover:bg-zinc-100'
+              }`}
+              title="Switch Mobile / Desktop mode"
             >
-              <KeyRound className="w-3.5 h-3.5" />
-              Add Gemini API Key
+              {isDesktopView ? (
+                <>
+                  <Monitor className="w-3.5 h-3.5" />
+                  Desktop
+                </>
+              ) : (
+                <>
+                  <Smartphone className="w-3.5 h-3.5" />
+                  Mobile
+                </>
+              )}
             </button>
-          )}
+
+            {!isBackendConfigured && !apiKey && (
+              <button
+                onClick={() => setSettingsOpen(true)}
+                className="px-3.5 py-1.5 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-300 text-xs font-medium flex items-center gap-1.5 hover:bg-amber-500/25 transition"
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                Add API Key
+              </button>
+            )}
+          </div>
         </header>
 
         {mode === 'chat' ? (
@@ -248,6 +305,7 @@ export default function App() {
             }}
             onSwitchToWhisk={() => setMode('whisk')}
             darkMode={darkMode}
+            isDesktopView={isDesktopView}
           />
         ) : (
           <WhiskStudio
@@ -259,6 +317,7 @@ export default function App() {
             incomingImage={incomingWhiskImage}
             onClearIncomingImage={() => setIncomingWhiskImage(null)}
             darkMode={darkMode}
+            isDesktopView={isDesktopView}
           />
         )}
       </main>
@@ -275,4 +334,4 @@ export default function App() {
       />
     </div>
   );
-}
+        }
