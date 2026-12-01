@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'com.geminiwhisk.studio',
-  appName: 'Gemini Whisk',
+  appName: 'Whisk by NAHIM',
   webDir: 'dist',
   server: {
     androidScheme: 'https',
