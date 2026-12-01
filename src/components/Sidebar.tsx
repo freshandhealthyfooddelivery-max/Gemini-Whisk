@@ -16,6 +16,7 @@ import { GeminiSparkle } from './GeminiSparkle';
 
 interface SidebarProps {
   isOpen: boolean;
+  isDesktopView: boolean;
   onCloseMobile: () => void;
   user: User;
   mode: AppMode;
@@ -33,6 +34,7 @@ interface SidebarProps {
 
 export function Sidebar({
   isOpen,
+  isDesktopView,
   onCloseMobile,
   user,
   mode,
@@ -49,7 +51,7 @@ export function Sidebar({
 }: SidebarProps) {
   return (
     <>
-      {isOpen && (
+      {!isDesktopView && isOpen && (
         <div
           className="fixed inset-0 bg-black/50 z-30 lg:hidden"
           onClick={onCloseMobile}
@@ -57,9 +59,15 @@ export function Sidebar({
       )}
 
       <aside
-        className={`fixed lg:static inset-y-0 left-0 z-40 w-72 flex flex-col border-r transition-transform duration-200 ${
-          isOpen ? 'translate-x-0' : '-translate-x-full lg:hidden'
-        } ${
+        className={`${
+          isDesktopView
+            ? isOpen
+              ? 'static w-64 shrink-0 flex'
+              : 'hidden'
+            : `fixed lg:static inset-y-0 left-0 z-40 w-72 flex transition-transform duration-200 ${
+                isOpen ? 'translate-x-0' : '-translate-x-full lg:hidden'
+              }`
+        } flex-col border-r ${
           darkMode
             ? 'bg-[#1E1F20] border-[#333537] text-[#E3E3E3]'
             : 'bg-[#F0F4F9] border-zinc-200 text-zinc-900'
@@ -72,12 +80,14 @@ export function Sidebar({
               Gemini
             </span>
           </div>
-          <button
-            onClick={onCloseMobile}
-            className="lg:hidden p-1.5 rounded-full hover:bg-black/10 dark:hover:bg-white/10"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          {!isDesktopView && (
+            <button
+              onClick={onCloseMobile}
+              className="lg:hidden p-1.5 rounded-full hover:bg-black/10 dark:hover:bg-white/10"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          )}
         </div>
 
         <div className="px-3 space-y-2">
@@ -85,7 +95,7 @@ export function Sidebar({
             onClick={() => {
               onSelectMode('chat');
               onNewChat();
-              onCloseMobile();
+              if (!isDesktopView) onCloseMobile();
             }}
             className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-full text-sm font-medium transition ${
               darkMode
@@ -105,7 +115,7 @@ export function Sidebar({
             <button
               onClick={() => {
                 onSelectMode('chat');
-                onCloseMobile();
+                if (!isDesktopView) onCloseMobile();
               }}
               className={`flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-medium transition ${
                 mode === 'chat'
@@ -121,7 +131,7 @@ export function Sidebar({
             <button
               onClick={() => {
                 onSelectMode('whisk');
-                onCloseMobile();
+                if (!isDesktopView) onCloseMobile();
               }}
               className={`flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-medium transition ${
                 mode === 'whisk'
@@ -161,7 +171,7 @@ export function Sidebar({
                     onClick={() => {
                       onSelectMode('chat');
                       onSelectSession(session.id);
-                      onCloseMobile();
+                      if (!isDesktopView) onCloseMobile();
                     }}
                   >
                     <MessageSquare className="w-4 h-4 shrink-0 opacity-70" />
@@ -240,8 +250,12 @@ export function Sidebar({
               <LogOut className="w-4 h-4" />
             </button>
           </div>
+
+          <div className="text-center text-[10px] tracking-wider uppercase text-zinc-500 pt-1">
+            Created by <span className="font-semibold text-[#8AB4F8]">NAHIM</span>
+          </div>
         </div>
       </aside>
     </>
   );
-              }
+            }
