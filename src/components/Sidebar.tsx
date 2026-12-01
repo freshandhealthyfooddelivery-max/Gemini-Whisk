@@ -1,17 +1,11 @@
 import React from 'react';
 import { User } from 'firebase/auth';
 import {
-  Plus,
-  MessageSquare,
-  Layers,
-  Settings,
-  LogOut,
-  Trash2,
-  Sun,
-  Moon,
-  X,
+  Plus, MessageSquare, Layers, Settings, LogOut, Trash2,
+  Sun, Moon, X, Pin, Sparkles, Cloud,
 } from 'lucide-react';
-import { AppMode, ChatSession } from '../types';
+import { AppMode, ChatSession, GemId } from '../types';
+import { GEM_PERSONAS } from '../services/gemini';
 import { GeminiSparkle } from './GeminiSparkle';
 
 interface SidebarProps {
@@ -24,67 +18,52 @@ interface SidebarProps {
   sessions: ChatSession[];
   activeSessionId: string | null;
   onSelectSession: (id: string) => void;
-  onNewChat: () => void;
+  onNewChat: (gemId?: GemId) => void;
   onDeleteSession: (id: string) => void;
+  onTogglePinSession: (id: string) => void;
+  activeGem: GemId;
+  onSelectGem: (gemId: GemId) => void;
   onOpenSettings: () => void;
   onSignOut: () => void;
   darkMode: boolean;
   onToggleDarkMode: () => void;
+  whiskCount: number;
 }
 
 export function Sidebar({
-  isOpen,
-  isDesktopView,
-  onCloseMobile,
-  user,
-  mode,
-  onSelectMode,
-  sessions,
-  activeSessionId,
-  onSelectSession,
-  onNewChat,
-  onDeleteSession,
-  onOpenSettings,
-  onSignOut,
-  darkMode,
-  onToggleDarkMode,
+  isOpen, isDesktopView, onCloseMobile, user, mode, onSelectMode,
+  sessions, activeSessionId, onSelectSession, onNewChat, onDeleteSession,
+  onTogglePinSession, activeGem, onSelectGem, onOpenSettings, onSignOut,
+  darkMode, onToggleDarkMode, whiskCount,
 }: SidebarProps) {
+  const sortedSessions = [...sessions].sort((a, b) => {
+    if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+    return b.updatedAt - a.updatedAt;
+  });
+
   return (
     <>
       {!isDesktopView && isOpen && (
-        <div
-          className="fixed inset-0 bg-black/50 z-30 lg:hidden"
-          onClick={onCloseMobile}
-        />
+        <div className="fixed inset-0 bg-black/60 z-30 lg:hidden" onClick={onCloseMobile} />
       )}
 
       <aside
-        className={`${
+        className={`safe-top safe-bottom ${
           isDesktopView
-            ? isOpen
-              ? 'static w-64 shrink-0 flex'
-              : 'hidden'
+            ? isOpen ? 'static w-64 shrink-0 flex' : 'hidden'
             : `fixed lg:static inset-y-0 left-0 z-40 w-72 flex transition-transform duration-200 ${
                 isOpen ? 'translate-x-0' : '-translate-x-full lg:hidden'
               }`
-        } flex-col border-r ${
-          darkMode
-            ? 'bg-[#1E1F20] border-[#333537] text-[#E3E3E3]'
-            : 'bg-[#F0F4F9] border-zinc-200 text-zinc-900'
-        }`}
+        } flex-col border-r ${darkMode ? 'bg-[#1E1F20] border-[#333537] text-[#E3E3E3]' : 'bg-[#F0F4F9] border-zinc-200 text-zinc-900'}`}
       >
-        <div className="p-4 flex items-center justify-between">
+        <div className="px-4 py-3 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <GeminiSparkle className="w-6 h-6" />
-            <span className="font-display font-semibold text-lg tracking-tight">
-              Gemini
-            </span>
+            <span className="font-display font-semibold text-lg tracking-tight">Gemini</span>
+            <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-500/15 text-[#8AB4F8] font-medium">Pro</span>
           </div>
           {!isDesktopView && (
-            <button
-              onClick={onCloseMobile}
-              className="lg:hidden p-1.5 rounded-full hover:bg-black/10 dark:hover:bg-white/10"
-            >
+            <button onClick={onCloseMobile} className="lg:hidden p-1.5 rounded-full hover:bg-black/10 dark:hover:bg-white/10">
               <X className="w-5 h-5" />
             </button>
           )}
@@ -92,96 +71,85 @@ export function Sidebar({
 
         <div className="px-3 space-y-2">
           <button
-            onClick={() => {
-              onSelectMode('chat');
-              onNewChat();
-              if (!isDesktopView) onCloseMobile();
-            }}
+            onClick={() => { onSelectMode('chat'); onNewChat('default'); if (!isDesktopView) onCloseMobile(); }}
             className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-full text-sm font-medium transition ${
-              darkMode
-                ? 'bg-[#282A2C] hover:bg-[#333537] text-white'
-                : 'bg-white hover:bg-zinc-100 text-zinc-900 shadow-sm'
+              darkMode ? 'bg-[#282A2C] hover:bg-[#333537] text-white' : 'bg-white hover:bg-zinc-100 text-zinc-900 shadow-sm'
             }`}
           >
-            <Plus className="w-4 h-4 text-[#8AB4F8]" />
-            New chat
+            <Plus className="w-4 h-4 text-[#8AB4F8]" /> New chat
           </button>
 
-          <div
-            className={`p-1 rounded-2xl grid grid-cols-2 gap-1 ${
-              darkMode ? 'bg-[#131314]' : 'bg-zinc-200/70'
-            }`}
-          >
+          <div className={`p-1 rounded-2xl grid grid-cols-2 gap-1 ${darkMode ? 'bg-[#131314]' : 'bg-zinc-200/70'}`}>
             <button
-              onClick={() => {
-                onSelectMode('chat');
-                if (!isDesktopView) onCloseMobile();
-              }}
+              onClick={() => { onSelectMode('chat'); if (!isDesktopView) onCloseMobile(); }}
               className={`flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-medium transition ${
-                mode === 'chat'
-                  ? darkMode
-                    ? 'bg-[#282A2C] text-white shadow'
-                    : 'bg-white text-zinc-900 shadow-sm'
-                  : 'text-zinc-500 hover:text-zinc-300'
+                mode === 'chat' ? (darkMode ? 'bg-[#282A2C] text-white shadow' : 'bg-white text-zinc-900 shadow-sm') : 'text-zinc-500 hover:text-zinc-300'
               }`}
             >
-              <MessageSquare className="w-3.5 h-3.5" />
-              Chat
+              <MessageSquare className="w-3.5 h-3.5" /> Chat
             </button>
             <button
-              onClick={() => {
-                onSelectMode('whisk');
-                if (!isDesktopView) onCloseMobile();
-              }}
+              onClick={() => { onSelectMode('whisk'); if (!isDesktopView) onCloseMobile(); }}
               className={`flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-medium transition ${
-                mode === 'whisk'
-                  ? 'gemini-sparkle-bg text-white shadow'
-                  : 'text-zinc-500 hover:text-zinc-300'
+                mode === 'whisk' ? 'gemini-sparkle-bg text-white shadow' : 'text-zinc-500 hover:text-zinc-300'
               }`}
             >
-              <Layers className="w-3.5 h-3.5" />
-              Whisk Studio
+              <Layers className="w-3.5 h-3.5" /> Whisk {whiskCount > 0 ? `(${whiskCount})` : ''}
             </button>
           </div>
         </div>
 
-        <div className="mt-5 px-3 flex-1 overflow-y-auto">
-          <div className="px-2 mb-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-            Recent Chats
+        <div className="mt-4 px-3">
+          <div className="px-2 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-zinc-500 flex items-center gap-1">
+            <Sparkles className="w-3 h-3 text-[#C58AF9]" /> Gems
           </div>
+          <div className="flex flex-wrap gap-1.5 px-1">
+            {(Object.keys(GEM_PERSONAS) as GemId[]).map((gid) => (
+              <button
+                key={gid}
+                onClick={() => { onSelectGem(gid); onSelectMode('chat'); if (!isDesktopView) onCloseMobile(); }}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition border ${
+                  activeGem === gid && mode === 'chat'
+                    ? 'bg-[#8AB4F8]/20 text-[#8AB4F8] border-[#8AB4F8]/50'
+                    : darkMode ? 'bg-[#131314] border-[#333537] text-zinc-400 hover:text-white' : 'bg-white border-zinc-200 text-zinc-600'
+                }`}
+              >
+                {GEM_PERSONAS[gid].badge}
+              </button>
+            ))}
+          </div>
+        </div>
 
-          {sessions.length === 0 ? (
+        <div className="mt-4 px-3 flex-1 overflow-y-auto">
+          <div className="px-2 mb-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">Recent</div>
+          {sortedSessions.length === 0 ? (
             <p className="px-2 text-xs text-zinc-500">No conversations yet.</p>
           ) : (
             <div className="space-y-1">
-              {sessions.map((session) => {
+              {sortedSessions.map((session) => {
                 const isActive = mode === 'chat' && session.id === activeSessionId;
                 return (
                   <div
                     key={session.id}
                     className={`group flex items-center gap-2 px-3 py-2 rounded-xl text-sm cursor-pointer transition ${
                       isActive
-                        ? darkMode
-                          ? 'bg-[#004A77]/50 text-[#C2E7FF]'
-                          : 'bg-blue-100 text-blue-900'
-                        : darkMode
-                        ? 'hover:bg-[#282A2C] text-zinc-300'
-                        : 'hover:bg-zinc-200/70 text-zinc-700'
+                        ? darkMode ? 'bg-[#004A77]/50 text-[#C2E7FF]' : 'bg-blue-100 text-blue-900'
+                        : darkMode ? 'hover:bg-[#282A2C] text-zinc-300' : 'hover:bg-zinc-200/70 text-zinc-700'
                     }`}
-                    onClick={() => {
-                      onSelectMode('chat');
-                      onSelectSession(session.id);
-                      if (!isDesktopView) onCloseMobile();
-                    }}
+                    onClick={() => { onSelectMode('chat'); onSelectSession(session.id); if (!isDesktopView) onCloseMobile(); }}
                   >
                     <MessageSquare className="w-4 h-4 shrink-0 opacity-70" />
                     <span className="truncate flex-1">{session.title}</span>
                     <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onDeleteSession(session.id);
-                      }}
-                      className="opacity-0 group-hover:opacity-100 p-1 rounded hover:text-red-400 transition"
+                      onClick={(e) => { e.stopPropagation(); onTogglePinSession(session.id); }}
+                      className={`p-1 rounded transition ${session.pinned ? 'text-[#8AB4F8]' : 'opacity-50 group-hover:opacity-100 hover:text-[#8AB4F8]'}`}
+                      title="Pin chat"
+                    >
+                      <Pin className="w-3 h-3" />
+                    </button>
+                    <button
+                      onClick={(e) => { e.stopPropagation(); onDeleteSession(session.id); }}
+                      className="opacity-50 group-hover:opacity-100 p-1 rounded hover:text-red-400 transition"
                       title="Delete chat"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -193,69 +161,48 @@ export function Sidebar({
           )}
         </div>
 
-        <div
-          className={`p-3 border-t space-y-2 ${
-            darkMode ? 'border-[#333537]' : 'border-zinc-200'
-          }`}
-        >
+        <div className={`p-3 border-t space-y-2 ${darkMode ? 'border-[#333537]' : 'border-zinc-200'}`}>
           <div className="flex items-center gap-2">
             <button
-              onClick={onOpenSettings}
-              className={`flex-1 flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-medium transition ${
-                darkMode ? 'hover:bg-[#282A2C]' : 'hover:bg-zinc-200/80'
-              }`}
+              onClick={() => { onOpenSettings(); if (!isDesktopView) onCloseMobile(); }}
+              className={`flex-1 flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-medium transition ${darkMode ? 'hover:bg-[#282A2C]' : 'hover:bg-zinc-200/80'}`}
             >
-              <Settings className="w-4 h-4" />
-              API &amp; Models
+              <Settings className="w-4 h-4" /> Settings &amp; Backup
             </button>
             <button
               onClick={onToggleDarkMode}
-              className={`p-2 rounded-xl transition ${
-                darkMode ? 'hover:bg-[#282A2C]' : 'hover:bg-zinc-200/80'
-              }`}
+              className={`p-2 rounded-xl transition ${darkMode ? 'hover:bg-[#282A2C]' : 'hover:bg-zinc-200/80'}`}
               title="Toggle theme"
             >
               {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
           </div>
 
-          <div
-            className={`flex items-center gap-2.5 p-2 rounded-2xl ${
-              darkMode ? 'bg-[#131314]' : 'bg-white'
-            }`}
-          >
+          <div className={`flex items-center gap-2.5 p-2 rounded-2xl ${darkMode ? 'bg-[#131314]' : 'bg-white'}`}>
             {user.photoURL ? (
-              <img
-                src={user.photoURL}
-                alt={user.displayName || 'User'}
-                className="w-8 h-8 rounded-full object-cover"
-                referrerPolicy="no-referrer"
-              />
+              <img src={user.photoURL} alt={user.displayName || 'User'} className="w-8 h-8 rounded-full object-cover" referrerPolicy="no-referrer" />
             ) : (
               <div className="w-8 h-8 rounded-full gemini-sparkle-bg flex items-center justify-center text-white text-xs font-bold">
                 {(user.displayName || user.email || 'U')[0].toUpperCase()}
               </div>
             )}
             <div className="min-w-0 flex-1">
-              <div className="text-xs font-medium truncate">
+              <div className="text-xs font-medium truncate flex items-center gap-1">
                 {user.displayName || 'Google User'}
+                <Cloud className="w-3 h-3 text-emerald-400 shrink-0" />
               </div>
               <div className="text-[10px] text-zinc-500 truncate">{user.email}</div>
             </div>
-            <button
-              onClick={onSignOut}
-              title="Sign out"
-              className="p-1.5 rounded-lg text-zinc-400 hover:text-red-400 hover:bg-red-500/10 transition"
-            >
+            <button onClick={onSignOut} title="Sign out" className="p-1.5 rounded-lg text-zinc-400 hover:text-red-400 hover:bg-red-500/10 transition">
               <LogOut className="w-4 h-4" />
             </button>
           </div>
 
-          <div className="text-center text-[10px] tracking-wider uppercase text-zinc-500 pt-1">
+          <div className="text-center text-[10px] tracking-wider uppercase text-zinc-500 pt-0.5">
             Created by <span className="font-semibold text-[#8AB4F8]">NAHIM</span>
           </div>
         </div>
       </aside>
     </>
   );
-            }
+}
