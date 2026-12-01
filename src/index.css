@@ -5,11 +5,20 @@
 @layer base {
   body {
     font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    overscroll-behavior: none;
   }
 
   h1, h2, .font-display {
     font-family: 'Outfit', 'Inter', system-ui, sans-serif;
   }
+}
+
+.safe-top {
+  padding-top: max(env(safe-area-inset-top, 0px), 10px);
+}
+
+.safe-bottom {
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), 12px);
 }
 
 .gemini-gradient-text {
