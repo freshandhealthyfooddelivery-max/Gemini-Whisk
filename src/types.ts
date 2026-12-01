@@ -1,8 +1,7 @@
 export type AppMode = 'chat' | 'whisk';
-
 export type AspectRatio = '1:1' | '16:9' | '9:16' | '4:3' | '3:4';
-
 export type WhiskCategory = 'subject' | 'scene' | 'style';
+export type GemId = 'default' | 'coding' | 'writer' | 'translator' | 'prompt_pro';
 
 export interface ImageAttachment {
   mimeType: string;
@@ -18,6 +17,8 @@ export interface ChatMessage {
   timestamp: number;
   isError?: boolean;
   modelUsed?: string;
+  seedUsed?: number;
+  feedback?: 'up' | 'down';
 }
 
 export interface ChatSession {
@@ -25,6 +26,8 @@ export interface ChatSession {
   title: string;
   messages: ChatMessage[];
   updatedAt: number;
+  pinned?: boolean;
+  gemId?: GemId;
 }
 
 export interface WhiskCardItem {
@@ -32,6 +35,7 @@ export interface WhiskCardItem {
   category: WhiskCategory;
   text: string;
   image?: ImageAttachment;
+  locked?: boolean;
 }
 
 export interface WhiskGeneration {
@@ -41,5 +45,6 @@ export interface WhiskGeneration {
   promptSummary: string;
   aspectRatio: AspectRatio;
   model: string;
+  seed?: number;
   createdAt: number;
 }
