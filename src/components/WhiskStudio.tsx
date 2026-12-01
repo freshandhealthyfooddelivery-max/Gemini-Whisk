@@ -37,6 +37,7 @@ interface WhiskStudioProps {
   incomingImage: ImageAttachment | null;
   onClearIncomingImage: () => void;
   darkMode: boolean;
+  isDesktopView?: boolean;
 }
 
 const PRESETS: Record<WhiskCategory, string[]> = {
@@ -102,6 +103,7 @@ export function WhiskStudio({
   incomingImage,
   onClearIncomingImage,
   darkMode,
+  isDesktopView = false,
 }: WhiskStudioProps) {
   const [cards, setCards] = useState<WhiskCardItem[]>([]);
   const [activeAddingCategory, setActiveAddingCategory] =
@@ -529,7 +531,7 @@ export function WhiskStudio({
         <div>
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-purple-500/15 border border-purple-500/30 text-purple-300 text-xs font-medium mb-2">
             <Sparkles className="w-3.5 h-3.5" />
-            Whisk Studio • Powered by Nano Banana 2.1
+            Whisk Studio • Created by NAHIM
           </div>
           <h1 className="text-2xl sm:text-3xl font-semibold">
             Remix <span className="gemini-gradient-text">Subject, Scene &amp; Style</span>
@@ -549,14 +551,22 @@ export function WhiskStudio({
         </button>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div
+        className={`grid gap-4 ${
+          isDesktopView ? 'grid-cols-3' : 'grid-cols-1 md:grid-cols-3'
+        }`}
+      >
         {renderBucket('subject')}
         {renderBucket('scene')}
         {renderBucket('style')}
       </div>
 
       <div
-        className={`rounded-3xl border p-4 flex flex-col lg:flex-row items-stretch lg:items-center gap-3 ${
+        className={`rounded-3xl border p-4 flex gap-3 ${
+          isDesktopView
+            ? 'flex-row items-center'
+            : 'flex-col lg:flex-row items-stretch lg:items-center'
+        } ${
           darkMode
             ? 'bg-[#1E1F20] border-[#333537]'
             : 'bg-white border-zinc-200 shadow-sm'
@@ -641,13 +651,21 @@ export function WhiskStudio({
             <div className="h-80 rounded-2xl bg-[#131314] flex flex-col items-center justify-center gap-3 animate-pulse">
               <Sparkles className="w-8 h-8 text-[#8AB4F8] animate-spin" />
               <p className="text-sm text-zinc-400">
-                Blending Subject, Scene, and Style with Gemini...
+                Blending Subject, Scene, and Style...
               </p>
             </div>
           ) : (
             selectedGen && (
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                <div className="lg:col-span-7 rounded-2xl overflow-hidden bg-black/40 border border-white/10">
+              <div
+                className={`grid gap-6 items-start ${
+                  isDesktopView ? 'grid-cols-12' : 'grid-cols-1 lg:grid-cols-12'
+                }`}
+              >
+                <div
+                  className={`${
+                    isDesktopView ? 'col-span-7' : 'lg:col-span-7'
+                  } rounded-2xl overflow-hidden bg-black/40 border border-white/10`}
+                >
                   <img
                     src={selectedGen.image.previewUrl}
                     alt={selectedGen.promptSummary}
@@ -655,7 +673,11 @@ export function WhiskStudio({
                   />
                 </div>
 
-                <div className="lg:col-span-5 space-y-4">
+                <div
+                  className={`${
+                    isDesktopView ? 'col-span-5' : 'lg:col-span-5'
+                  } space-y-4`}
+                >
                   <div>
                     <div className="text-xs uppercase tracking-wider text-zinc-500 font-semibold mb-1">
                       Whisk Output
