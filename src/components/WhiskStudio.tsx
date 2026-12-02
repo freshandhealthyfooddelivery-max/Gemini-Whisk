@@ -1,7 +1,7 @@
 import React, { useRef, useState } from 'react';
 import {
   Plus, Upload, Type, Dices, X, Sparkles, Download, Wand2, RefreshCw,
-  User as UserIcon, Mountain, Palette, Loader2, Lock, Unlock, Trash2, ZoomIn,
+  User as UserIcon, Mountain, Palette, Loader2, Lock, Unlock, Trash2, ZoomIn, Film,
 } from 'lucide-react';
 import {
   AspectRatio, ImageAttachment, RealismStyle, ResolutionTier,
@@ -35,6 +35,7 @@ interface WhiskStudioProps {
   onDeleteGeneration: (id: string) => void;
   incomingImage: ImageAttachment | null;
   onClearIncomingImage: () => void;
+  onSendToFlow?: (image: ImageAttachment) => void;
   onOpenLightbox: (item: LightboxItem) => void;
   darkMode: boolean;
   isDesktopView?: boolean;
@@ -42,26 +43,26 @@ interface WhiskStudioProps {
 
 const PRESETS: Record<WhiskCategory, string[]> = {
   subject: [
-    'A candid portrait of a young astronaut in a weathered vintage spacesuit',
+    'A candid real-life portrait of a 26-year-old Bangladeshi man wearing a white cotton panjabi with natural smile',
+    'A realistic close-up portrait of a young woman in warm daylight, natural skin texture and hair',
     'A sleek iridescent mechanical hummingbird perched on a dewy lotus',
-    'A smiling calico cat chef holding a tiny wooden whisk in a warm kitchen',
     'A realistic Bengal tiger walking through glowing misty bamboo',
   ],
   scene: [
+    'A bustling Dhaka street tea stall in soft late afternoon sunlight, realistic wet pavement',
     'A rain-slicked Kyoto lantern alley at twilight with natural wet reflections',
     'A sunlit botanical glasshouse overlooking misty mountain clouds',
     'A cozy Parisian bakery corner during golden hour autumn',
-    'An ancient bioluminescent crystal cavern under a starry night opening',
   ],
   style: [
-    'Raw 85mm DSLR photograph, lifelike textures, natural cinematic lighting',
-    'ARRI Alexa 65 IMAX cinema still, atmospheric depth, rich film tone',
+    'Raw unedited real-life candid smartphone photograph, natural skin pores and authentic ambient light',
+    '35mm documentary street photography, true colors and natural shadows',
+    'ARRI Alexa 65 cinema still, atmospheric depth, rich natural film tone',
     'Studio Ghibli inspired hand-painted watercolor & gouache illustration',
-    '3D octane studio product render with realistic subsurface lighting',
   ],
 };
 
-const QUICK_STYLES = ['DSLR Photo', 'Kling Cinema', '3D Render', 'Studio Ghibli', 'Cyberpunk', 'Oil Art'];
+const QUICK_STYLES = ['Real Candid', 'DSLR Photo', 'Cinema 35mm', '3D Render', 'Studio Ghibli', 'Oil Art'];
 
 const CATEGORY_META: Record<WhiskCategory, { title: string; subtitle: string; badgeColor: string; ringColor: string; icon: React.FC<{ className?: string }> }> = {
   subject: { title: 'Subject', subtitle: 'Who or what?', badgeColor: 'text-blue-400 bg-blue-500/15 border-blue-500/30', ringColor: 'hover:border-blue-400/60', icon: UserIcon },
@@ -73,7 +74,7 @@ export function WhiskStudio({
   apiKey, imageModel, resolutionTier, aspectRatio, realismMode, cameraPreset, seedInput, lockSeed,
   onChangeImageModel, onChangeResolution, onChangeAspectRatio, onChangeRealismMode, onChangeCameraPreset,
   onChangeSeedInput, onChangeLockSeed, history, onSaveGeneration, onDeleteGeneration,
-  incomingImage, onClearIncomingImage, onOpenLightbox, darkMode, isDesktopView = false,
+  incomingImage, onClearIncomingImage, onSendToFlow, onOpenLightbox, darkMode, isDesktopView = false,
 }: WhiskStudioProps) {
   const [cards, setCards] = useState<WhiskCardItem[]>([]);
   const [activeAddingCategory, setActiveAddingCategory] = useState<WhiskCategory | null>(null);
@@ -109,7 +110,7 @@ export function WhiskStudio({
     if (!file) return;
     e.target.value = '';
     try {
-      const attachment = await fileToOptimizedAttachment(file, 480);
+      const attachment = await fileToOptimizedAttachment(file, 720);
       setCards((prev) => [...prev, { id: crypto.randomUUID(), category: uploadTargetCategory.current, text: '', image: attachment, locked: true }]);
       setActiveAddingCategory(null);
     } catch (err: unknown) {
@@ -177,8 +178,15 @@ export function WhiskStudio({
       );
 
       const newGens: WhiskGeneration[] = results.map((r) => ({
-        id: crypto.randomUUID(), image: r.images[0], caption: r.text,
-        promptSummary: r.promptSummary, aspectRatio, resolutionTier, model: imageModel, seed: r.seed, createdAt: Date.now(),
+        id: crypto.randomUUID(),
+        image: r.images[0],
+        caption: r.text,
+        promptSummary: r.promptSummary,
+        aspectRatio,
+        resolutionTier,
+        model: r.modelUsed || imageModel,
+        seed: r.seed,
+        createdAt: Date.now(),
       }));
 
       if (newGens[0]?.seed !== undefined && !lockSeed) onChangeSeedInput(String(newGens[0].seed));
@@ -206,9 +214,15 @@ export function WhiskStudio({
         refineSourceImage: selectedGen.image, refineInstruction: refineText.trim(),
       });
       const gen: WhiskGeneration = {
-        id: crypto.randomUUID(), image: result.images[0], caption: result.text,
-        promptSummary: `Refined: ${refineText.trim()}`, aspectRatio: selectedGen.aspectRatio,
-        resolutionTier: selectedGen.resolutionTier || resolutionTier, model: imageModel, seed: result.seed, createdAt: Date.now(),
+        id: crypto.randomUUID(),
+        image: result.images[0],
+        caption: result.text,
+        promptSummary: `Refined: ${refineText.trim()}`,
+        aspectRatio: selectedGen.aspectRatio,
+        resolutionTier: selectedGen.resolutionTier || resolutionTier,
+        model: result.modelUsed || imageModel,
+        seed: result.seed,
+        createdAt: Date.now(),
       };
       setBatchResults([gen]);
       setSelectedGen(gen);
@@ -291,7 +305,7 @@ export function WhiskStudio({
       {incomingImage && (
         <div className="rounded-2xl border border-[#8AB4F8]/40 bg-[#8AB4F8]/10 p-3 flex flex-wrap items-center gap-3">
           <img src={incomingImage.previewUrl} alt="Incoming" className="w-12 h-12 rounded-xl object-cover" />
-          <div className="text-xs flex-1 min-w-[180px]"><div className="font-semibold">Image imported from Chat</div><div className="text-zinc-400">Pin it to a Whisk slot:</div></div>
+          <div className="text-xs flex-1 min-w-[180px]"><div className="font-semibold">Image imported</div><div className="text-zinc-400">Pin it to a Whisk slot:</div></div>
           <div className="flex items-center gap-1.5">
             {(['subject', 'scene', 'style'] as WhiskCategory[]).map((cat) => (
               <button key={cat} onClick={() => { handlePinImageToCategory(incomingImage, cat); onClearIncomingImage(); }} className="px-3 py-1.5 rounded-full bg-[#1E1F20] text-xs font-medium capitalize border border-[#333537]">+ {cat}</button>
@@ -304,7 +318,7 @@ export function WhiskStudio({
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-purple-500/15 border border-purple-500/30 text-purple-300 text-xs font-medium mb-2">
-            <Sparkles className="w-3.5 h-3.5" /> Whisk Ultra Studio • Created by NAHIM
+            <Sparkles className="w-3.5 h-3.5" /> Whisk Remix Studio • TriFlow AI
           </div>
           <h1 className="text-2xl sm:text-3xl font-semibold">Remix <span className="gemini-gradient-text">Subject, Scene &amp; Style</span></h1>
         </div>
@@ -333,13 +347,17 @@ export function WhiskStudio({
 
       <div className={`rounded-3xl border p-4 space-y-3 ${darkMode ? 'bg-[#1E1F20] border-[#333537]' : 'bg-white border-zinc-200 shadow-sm'}`}>
         <div className="flex items-center gap-2">
-          <input type="text" value={extraPrompt} onChange={(e) => setExtraPrompt(e.target.value)} placeholder="Extra details (pose, expression, lighting)..." className="flex-1 bg-transparent px-3 py-2 text-sm outline-none placeholder:text-zinc-500" />
+          <input type="text" value={extraPrompt} onChange={(e) => setExtraPrompt(e.target.value)} placeholder="Extra details (pose, expression, lighting, clothing)..." className="flex-1 bg-transparent px-3 py-2 text-sm outline-none placeholder:text-zinc-500" />
           <button onClick={handleEnhanceExtra} disabled={enhancing || !extraPrompt.trim()} className="px-3 py-1.5 rounded-full bg-purple-500/15 text-purple-300 text-xs flex items-center gap-1 disabled:opacity-40">
             <Sparkles className={`w-3.5 h-3.5 ${enhancing ? 'animate-spin' : ''}`} /> Enhance
           </button>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <select value={imageModel} onChange={(e) => onChangeImageModel(e.target.value)} className={`px-3 py-2 rounded-full text-xs font-medium border outline-none max-w-[220px] ${darkMode ? 'bg-[#131314] border-[#8AB4F8]/40 text-[#8AB4F8]' : 'bg-zinc-100 border-zinc-300'}`}>
+            {IMAGE_MODELS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+          </select>
+
           <select value={realismMode} onChange={(e) => onChangeRealismMode(e.target.value as RealismStyle)} className={`px-3 py-2 rounded-full text-xs font-medium border outline-none ${darkMode ? 'bg-[#131314] border-blue-500/40 text-blue-200' : 'bg-zinc-100 border-zinc-300'}`}>
             {REALISM_MODES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
           </select>
@@ -354,10 +372,6 @@ export function WhiskStudio({
 
           <select value={aspectRatio} onChange={(e) => onChangeAspectRatio(e.target.value as AspectRatio)} className={`px-3 py-2 rounded-full text-xs font-medium border outline-none ${darkMode ? 'bg-[#131314] border-[#333537] text-zinc-200' : 'bg-zinc-100 border-zinc-300'}`}>
             {ASPECT_RATIOS.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
-          </select>
-
-          <select value={imageModel} onChange={(e) => onChangeImageModel(e.target.value)} className={`px-3 py-2 rounded-full text-xs font-medium border outline-none max-w-[200px] ${darkMode ? 'bg-[#131314] border-[#333537] text-zinc-200' : 'bg-zinc-100 border-zinc-300'}`}>
-            {IMAGE_MODELS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
           </select>
 
           <select value={variations} onChange={(e) => setVariations(Number(e.target.value) as 1 | 2 | 4)} className={`px-3 py-2 rounded-full text-xs font-semibold border outline-none ${darkMode ? 'bg-[#131314] border-emerald-500/40 text-emerald-300' : 'bg-zinc-100 border-zinc-300'}`}>
@@ -413,7 +427,7 @@ export function WhiskStudio({
                   <div className={`${isDesktopView ? 'col-span-5' : 'lg:col-span-5'} space-y-4`}>
                     <div>
                       <div className="flex items-center justify-between mb-1">
-                        <span className="text-xs uppercase tracking-wider text-zinc-500 font-semibold">Whisk Output • {selectedGen.resolutionTier || resolutionTier}</span>
+                        <span className="text-xs uppercase tracking-wider text-zinc-500 font-semibold">{selectedGen.model} • {selectedGen.resolutionTier || resolutionTier}</span>
                         {selectedGen.seed !== undefined && (
                           <button onClick={() => { onChangeSeedInput(String(selectedGen.seed)); onChangeLockSeed(true); }} className="px-2.5 py-0.5 rounded-full bg-blue-500/15 text-[#8AB4F8] text-[11px] flex items-center gap-1">
                             <Lock className="w-3 h-3" /> Seed: {selectedGen.seed}
@@ -425,9 +439,14 @@ export function WhiskStudio({
                     </div>
 
                     <div className="flex flex-wrap gap-2">
-                      <button onClick={() => downloadImage(selectedGen.image, `whisk-${selectedGen.resolutionTier || resolutionTier}-${selectedGen.id.slice(0, 6)}.png`, selectedGen.resolutionTier || resolutionTier)} className="px-3.5 py-2 rounded-full bg-white text-zinc-900 text-xs font-semibold flex items-center gap-1.5 hover:bg-zinc-200">
+                      <button onClick={() => downloadImage(selectedGen.image, `triflow-whisk-${selectedGen.resolutionTier || resolutionTier}-${selectedGen.id.slice(0, 6)}.png`, selectedGen.resolutionTier || resolutionTier)} className="px-3.5 py-2 rounded-full bg-white text-zinc-900 text-xs font-semibold flex items-center gap-1.5 hover:bg-zinc-200">
                         <Download className="w-3.5 h-3.5" /> Save {selectedGen.resolutionTier || resolutionTier}
                       </button>
+                      {onSendToFlow && (
+                        <button onClick={() => onSendToFlow(selectedGen.image)} className="px-3.5 py-2 rounded-full bg-teal-500/20 text-teal-200 border border-teal-500/40 text-xs font-semibold flex items-center gap-1.5 hover:bg-teal-500/30">
+                          <Film className="w-3.5 h-3.5" /> Send to Flow
+                        </button>
+                      )}
                       {(['subject', 'scene', 'style'] as WhiskCategory[]).map((cat) => (
                         <button key={cat} onClick={() => handlePinImageToCategory(selectedGen.image, cat, '')} className="px-3 py-2 rounded-full border border-[#333537] hover:bg-white/10 text-xs capitalize flex items-center gap-1"><Plus className="w-3 h-3" /> {cat}</button>
                       ))}
@@ -452,7 +471,7 @@ export function WhiskStudio({
 
       {history.length > 0 && (
         <div className="space-y-3 pb-6">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-500">Account History ({history.length} Backed Up)</h3>
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-500">Saved Whisk Creations ({history.length})</h3>
           <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-3">
             {history.map((item) => (
               <div key={item.id} className={`group relative rounded-2xl overflow-hidden border aspect-square transition ${selectedGen?.id === item.id ? 'border-[#8AB4F8] ring-2 ring-[#8AB4F8]/30' : 'border-[#333537]'}`}>
