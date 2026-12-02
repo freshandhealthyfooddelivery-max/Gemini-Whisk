@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   Send, ImagePlus, Sparkles, Download, Layers, X, Wand2, Pencil, Copy, Check,
-  RotateCcw, Volume2, Mic, Square, Lock, Unlock, Dices, Sliders, FileText, ZoomIn,
+  RotateCcw, Volume2, Mic, Square, Lock, Unlock, Dices, Sliders, FileText, ZoomIn, Film,
 } from 'lucide-react';
 import {
   AspectRatio, ChatMessage, ChatSession, CustomGem, ImageAttachment,
@@ -14,11 +14,11 @@ import {
 } from '../services/gemini';
 import { downloadImage, fileToOptimizedAttachment } from '../utils/image';
 import { FormattedMessage } from './FormattedMessage';
-import { GeminiSparkle } from './GeminiSparkle';
+import { TriFlowLogo } from './TriFlowLogo';
 import { LightboxItem } from './ImageLightbox';
 
 interface ChatViewProps {
-  user: User;
+  user: User | null;
   apiKey: string;
   chatModel: string;
   imageModel: string;
@@ -40,15 +40,17 @@ interface ChatViewProps {
   activeGem: CustomGem;
   onUpdateMessages: (messages: ChatMessage[], firstPrompt?: string) => void;
   onOpenWhiskWithImage: (image: ImageAttachment) => void;
+  onOpenFlowWithImage: (image: ImageAttachment) => void;
   onOpenLightbox: (item: LightboxItem) => void;
   onSwitchToWhisk: () => void;
+  onSwitchToFlow: () => void;
   darkMode: boolean;
   isDesktopView?: boolean;
 }
 
 const STARTER_PROMPTS = [
-  { title: 'Ultra-Real Photo', prompt: 'Close-up DSLR portrait of a Bengal tiger walking through golden sunlit mist, 85mm lens', imageMode: true },
-  { title: 'Ask in Bangla', prompt: 'বৃষ্টিভেজা পুরান ঢাকার একটি চায়ের দোকানের বাস্তব ছবি তৈরি করে দাও', imageMode: true },
+  { title: 'Real Candid Photo', prompt: '২৬ বছরের একজন বাংলাদেশি যুবক, হালকা দাড়ি, সাদা সুতির পাঞ্জাবি পরা, ঢাকার চায়ের দোকানের বেঞ্চে বসে হালকা হাসছে, বিকেলের ন্যাচারাল রোদ, বাস্তব ক্যান্ডিড ছবি', imageMode: true },
+  { title: 'Ultra-Real Portrait', prompt: 'Candid real-life close-up photo of a young woman smiling in warm morning daylight, natural skin pores, stray hairs, smartphone documentary feel', imageMode: true },
   { title: 'Code & Logic', prompt: 'Write a clean modern React search filter component with TypeScript.', imageMode: false },
 ];
 
@@ -57,13 +59,13 @@ export function ChatView({
   realismMode, cameraPreset, seedInput, lockSeed,
   onChangeChatModel, onChangeImageModel, onChangeResolution, onChangeAspectRatio,
   onChangeRealismMode, onChangeCameraPreset, onChangeSeedInput, onChangeLockSeed,
-  session, activeGem, onUpdateMessages, onOpenWhiskWithImage, onOpenLightbox,
-  onSwitchToWhisk, darkMode, isDesktopView = false,
+  session, activeGem, onUpdateMessages, onOpenWhiskWithImage, onOpenFlowWithImage,
+  onOpenLightbox, onSwitchToWhisk, onSwitchToFlow, darkMode, isDesktopView = false,
 }: ChatViewProps) {
   const [input, setInput] = useState('');
   const [attachments, setAttachments] = useState<ImageAttachment[]>([]);
   const [isImageGenMode, setIsImageGenMode] = useState(false);
-  const [showStudioBar, setShowStudioBar] = useState(true);
+  const [showStudioBar, setShowStudioBar] = useState(false);
   const [variations, setVariations] = useState<1 | 2>(1);
   const [lockRefImage, setLockRefImage] = useState(true);
   const [isSending, setIsSending] = useState(false);
@@ -82,7 +84,7 @@ export function ChatView({
   const abortRef = useRef<AbortController | null>(null);
 
   const messages = session?.messages ?? [];
-  const firstName = user.displayName?.split(' ')[0] || 'there';
+  const firstName = user?.displayName?.split(' ')[0] || 'Creator';
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -91,7 +93,7 @@ export function ChatView({
   const handleAttach = async (e: React.ChangeEvent<HTMLInputElement>, isEdit = false) => {
     const files = Array.from(e.target.files || []);
     e.target.value = '';
-    const converted = await Promise.all(files.map((f) => fileToOptimizedAttachment(f, 480)));
+    const converted = await Promise.all(files.map((f) => fileToOptimizedAttachment(f, 720)));
     if (isEdit) setEditDraftImages((prev) => [...prev, ...converted]);
     else setAttachments((prev) => [...prev, ...converted]);
   };
@@ -106,7 +108,6 @@ export function ChatView({
     if (!input.trim() || enhancing) return;
     setEnhancing(true);
     try {
-      onChangeImageModel(imageModel);
       setInput(await enhancePromptWithGemini(apiKey, input.trim()));
     } finally {
       setEnhancing(false);
@@ -120,7 +121,7 @@ export function ChatView({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${(session?.title || 'gemini-chat').replace(/\s+/g, '_')}.txt`;
+    a.download = `${(session?.title || 'triflow-chat').replace(/\s+/g, '_')}.txt`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -146,7 +147,7 @@ export function ChatView({
     const initialModelMsg: ChatMessage = {
       id: modelMsgId,
       role: 'model',
-      text: params.useImageGen ? `Generating ${variations}x ${resolutionTier} image...` : 'Thinking...',
+      text: params.useImageGen ? `Creating ${variations}x ${resolutionTier} real-life photo...` : 'Thinking...',
       timestamp: Date.now(),
       modelUsed: params.useImageGen ? imageModel : chatModel,
     };
@@ -173,7 +174,15 @@ export function ChatView({
         if (primarySeed !== undefined && !lockSeed) onChangeSeedInput(String(primarySeed));
         onUpdateMessages([
           ...baseMessages,
-          { ...initialModelMsg, text: results[0]?.text || 'Generated image:', images: allImages, seedUsed: primarySeed, resolutionTier, aspectRatio },
+          {
+            ...initialModelMsg,
+            text: results[0]?.text || 'Generated image:',
+            images: allImages,
+            seedUsed: primarySeed,
+            modelUsed: results[0]?.modelUsed || imageModel,
+            resolutionTier,
+            aspectRatio,
+          },
         ]);
       } else {
         const result = await streamGeminiChat({
@@ -187,7 +196,11 @@ export function ChatView({
         onUpdateMessages([
           ...baseMessages,
           {
-            ...initialModelMsg, text: result.text, images: result.images, seedUsed: result.seed,
+            ...initialModelMsg,
+            text: result.text,
+            images: result.images,
+            seedUsed: result.seed,
+            modelUsed: result.modelUsed || chatModel,
             resolutionTier: result.images?.length ? resolutionTier : undefined,
             aspectRatio: result.images?.length ? aspectRatio : undefined,
           },
@@ -276,24 +289,42 @@ export function ChatView({
 
   return (
     <div className="flex-1 flex flex-col min-h-0">
+      {/* SINGLE UNIFIED MODEL SELECTOR BAR */}
       <div className="px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <select value={chatModel} onChange={(e) => onChangeChatModel(e.target.value)} className={`px-3 py-1.5 rounded-xl text-xs font-medium outline-none cursor-pointer ${darkMode ? 'bg-[#1E1F20] text-zinc-200 border border-[#333537]' : 'bg-zinc-100 text-zinc-800 border border-zinc-200'}`}>
-            {CHAT_MODELS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
-          </select>
+          {isImageGenMode ? (
+            <select
+              value={imageModel}
+              onChange={(e) => onChangeImageModel(e.target.value)}
+              className={`px-3 py-1.5 rounded-xl text-xs font-medium outline-none cursor-pointer max-w-[240px] ${darkMode ? 'bg-[#1E1F20] text-[#8AB4F8] border border-[#8AB4F8]/40' : 'bg-blue-50 text-blue-900 border border-blue-200'}`}
+            >
+              {IMAGE_MODELS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+            </select>
+          ) : (
+            <select
+              value={chatModel}
+              onChange={(e) => onChangeChatModel(e.target.value)}
+              className={`px-3 py-1.5 rounded-xl text-xs font-medium outline-none cursor-pointer max-w-[240px] ${darkMode ? 'bg-[#1E1F20] text-zinc-200 border border-[#333537]' : 'bg-zinc-100 text-zinc-800 border border-zinc-200'}`}
+            >
+              {CHAT_MODELS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+            </select>
+          )}
           {activeGem.id !== 'default' && (
             <span className="px-2.5 py-1 rounded-full text-[11px] bg-[#8AB4F8]/15 text-[#8AB4F8] border border-[#8AB4F8]/30">{activeGem.name}</span>
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           {messages.length > 0 && (
             <button onClick={handleExportChat} title="Export Chat" className="px-2.5 py-1.5 rounded-full text-xs border border-[#333537] text-zinc-400 hover:text-white flex items-center gap-1">
               <FileText className="w-3.5 h-3.5" /> Export
             </button>
           )}
-          <button onClick={onSwitchToWhisk} className="px-3 py-1.5 rounded-full text-xs font-medium bg-purple-500/15 text-purple-300 border border-purple-500/30 hover:bg-purple-500/25 flex items-center gap-1.5 transition">
-            <Layers className="w-3.5 h-3.5" /> Whisk Studio
+          <button onClick={onSwitchToWhisk} className="px-2.5 py-1.5 rounded-full text-xs font-medium bg-purple-500/15 text-purple-300 border border-purple-500/30 hover:bg-purple-500/25 flex items-center gap-1 transition">
+            <Layers className="w-3.5 h-3.5" /> Whisk
+          </button>
+          <button onClick={onSwitchToFlow} className="px-2.5 py-1.5 rounded-full text-xs font-medium bg-teal-500/15 text-teal-300 border border-teal-500/30 hover:bg-teal-500/25 flex items-center gap-1 transition">
+            <Film className="w-3.5 h-3.5" /> Flow
           </button>
         </div>
       </div>
@@ -304,20 +335,22 @@ export function ChatView({
             <div className="pt-5 pb-8 space-y-7">
               <div>
                 <h1 className="text-4xl sm:text-5xl font-semibold tracking-tight"><span className="gemini-gradient-text">Hello, {firstName}</span></h1>
-                <p className="text-lg sm:text-xl text-zinc-500 mt-2">Tap any generated image to zoom &amp; edit in full screen.</p>
+                <p className="text-base sm:text-lg text-zinc-400 mt-2">
+                  Gemini Chat • Whisk Image Remix • Flow Video — Auto-Fallback Ready.
+                </p>
               </div>
               <div className={`grid gap-3 ${isDesktopView ? 'grid-cols-4' : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'}`}>
                 {STARTER_PROMPTS.map((item) => (
                   <button key={item.title} onClick={() => handleSend(item.prompt, item.imageMode)} className={`text-left p-4 rounded-2xl border transition flex flex-col justify-between gap-4 ${darkMode ? 'bg-[#1E1F20] border-[#333537] hover:bg-[#282A2C]' : 'bg-zinc-50 border-zinc-200 hover:bg-zinc-100'}`}>
                     <span className="text-xs font-medium leading-relaxed">{item.prompt}</span>
                     <span className="inline-flex items-center gap-1 text-[11px] text-[#8AB4F8]">
-                      {item.imageMode ? <><Wand2 className="w-3.5 h-3.5" /> Create Photo</> : <><Sparkles className="w-3.5 h-3.5" /> Try prompt</>}
+                      {item.imageMode ? <><Wand2 className="w-3.5 h-3.5" /> Create Real Photo</> : <><Sparkles className="w-3.5 h-3.5" /> Try prompt</>}
                     </span>
                   </button>
                 ))}
-                <button onClick={onSwitchToWhisk} className={`text-left p-4 rounded-2xl border transition flex flex-col justify-between gap-4 ${darkMode ? 'bg-[#1E1F20] border-purple-500/30 hover:bg-purple-500/10' : 'bg-purple-50 border-purple-200 hover:bg-purple-100'}`}>
-                  <span className="text-xs font-medium leading-relaxed">Mix Subject, Scene &amp; Style with reference locks in Whisk Studio.</span>
-                  <span className="inline-flex items-center gap-1 text-[11px] text-purple-400 font-semibold"><Layers className="w-3.5 h-3.5" /> Launch Whisk</span>
+                <button onClick={onSwitchToFlow} className={`text-left p-4 rounded-2xl border transition flex flex-col justify-between gap-4 ${darkMode ? 'bg-[#1E1F20] border-teal-500/30 hover:bg-teal-500/10' : 'bg-teal-50 border-teal-200 hover:bg-teal-100'}`}>
+                  <span className="text-xs font-medium leading-relaxed">Direct AI cinema &amp; animate your images in Flow Video Studio.</span>
+                  <span className="inline-flex items-center gap-1 text-[11px] text-teal-400 font-semibold"><Film className="w-3.5 h-3.5" /> Launch Flow</span>
                 </button>
               </div>
             </div>
@@ -329,7 +362,7 @@ export function ChatView({
                 return (
                   <div key={msg.id} className={`flex gap-3 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
                     {msg.role === 'model' && (
-                      <div className="w-8 h-8 rounded-full bg-[#1E1F20] border border-[#333537] flex items-center justify-center shrink-0 mt-1"><GeminiSparkle className="w-4 h-4" /></div>
+                      <div className="w-8 h-8 rounded-full bg-[#1E1F20] border border-[#333537] flex items-center justify-center shrink-0 mt-1"><TriFlowLogo className="w-6 h-6" /></div>
                     )}
                     <div className={`max-w-[88%] space-y-2 ${msg.role === 'user' ? 'items-end flex flex-col' : ''}`}>
                       {isEditing ? (
@@ -369,11 +402,14 @@ export function ChatView({
                                     </button>
                                     {msg.role === 'model' && (
                                       <div className="p-2 flex flex-wrap items-center gap-1.5 bg-black/45">
-                                        <button onClick={() => downloadImage(img, `gemini-${msg.resolutionTier || resolutionTier}-${i}.png`, msg.resolutionTier || resolutionTier)} className="px-2.5 py-1 rounded-full bg-white/15 hover:bg-white/25 text-[11px] flex items-center gap-1 text-white">
-                                          <Download className="w-3 h-3" /> Save {msg.resolutionTier || resolutionTier}
+                                        <button onClick={() => downloadImage(img, `triflow-${msg.resolutionTier || resolutionTier}-${i}.png`, msg.resolutionTier || resolutionTier)} className="px-2.5 py-1 rounded-full bg-white/15 hover:bg-white/25 text-[11px] flex items-center gap-1 text-white">
+                                          <Download className="w-3 h-3" /> Save
                                         </button>
                                         <button onClick={() => onOpenWhiskWithImage(img)} className="px-2.5 py-1 rounded-full bg-purple-500/20 hover:bg-purple-500/35 text-[11px] flex items-center gap-1 text-purple-200">
                                           <Layers className="w-3 h-3" /> Whisk
+                                        </button>
+                                        <button onClick={() => onOpenFlowWithImage(img)} className="px-2.5 py-1 rounded-full bg-teal-500/20 hover:bg-teal-500/35 text-[11px] flex items-center gap-1 text-teal-200">
+                                          <Film className="w-3 h-3" /> Flow
                                         </button>
                                         {msg.seedUsed !== undefined && (
                                           <button onClick={() => { onChangeSeedInput(String(msg.seedUsed)); onChangeLockSeed(true); setShowStudioBar(true); }} className="px-2 py-1 rounded-full bg-blue-500/20 text-[10px] text-blue-200 flex items-center gap-1">
@@ -402,6 +438,7 @@ export function ChatView({
                                 <button onClick={() => handleCopy(msg.id, msg.text)} className="p-1.5 rounded-full hover:bg-white/10 hover:text-white transition">{copiedId === msg.id ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}</button>
                                 <button onClick={() => handleRegenerateResponse(idx)} disabled={isSending} className="p-1.5 rounded-full hover:bg-white/10 hover:text-white transition disabled:opacity-40"><RotateCcw className="w-3.5 h-3.5" /></button>
                                 <button onClick={() => handleSpeak(msg.text)} className="p-1.5 rounded-full hover:bg-white/10 hover:text-white transition"><Volume2 className="w-3.5 h-3.5" /></button>
+                                {msg.modelUsed && <span className="ml-1 text-[10px] text-zinc-500 truncate max-w-[160px]">{msg.modelUsed}</span>}
                               </>
                             )}
                           </div>
@@ -437,9 +474,6 @@ export function ChatView({
 
             {(showStudioBar || isImageGenMode) && (
               <div className="flex flex-wrap items-center gap-1.5 pb-2.5 mb-2 border-b border-white/10">
-                <select value={imageModel} onChange={(e) => onChangeImageModel(e.target.value)} className="px-2.5 py-1 rounded-full text-[11px] bg-[#131314] border border-[#333537] outline-none max-w-[175px]">
-                  {IMAGE_MODELS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
-                </select>
                 <select value={realismMode} onChange={(e) => onChangeRealismMode(e.target.value as RealismStyle)} className="px-2.5 py-1 rounded-full text-[11px] bg-[#131314] border border-blue-500/40 text-blue-200 outline-none">
                   {REALISM_MODES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
                 </select>
@@ -469,7 +503,7 @@ export function ChatView({
             <textarea
               rows={1} value={input} onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSend(); } }}
-              placeholder={isImageGenMode ? 'Describe your ultra-realistic image...' : 'Ask Gemini anything or request an image...'}
+              placeholder={isImageGenMode ? 'Describe the real person & scene exactly as you want...' : 'Ask TriFlow AI anything or request an image...'}
               className="w-full bg-transparent px-2 py-1 text-sm outline-none resize-none placeholder:text-zinc-500 max-h-40"
             />
 
@@ -492,7 +526,7 @@ export function ChatView({
           </div>
 
           <p className="text-[11px] text-center text-zinc-500 mt-2">
-            Gemini can make mistakes. • Created by <span className="font-semibold text-[#8AB4F8]">NAHIM</span>
+            TriFlow AI (Gemini + Whisk + Flow) • Created by <span className="font-semibold text-[#8AB4F8]">NAHIM</span>
           </p>
         </div>
       </div>
