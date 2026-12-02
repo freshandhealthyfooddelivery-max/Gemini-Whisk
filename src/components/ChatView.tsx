@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import {
   AspectRatio, ChatMessage, ChatSession, CustomGem, ImageAttachment,
-  RealismStyle, ResolutionTier,
+  RealismStyle, ResolutionTier, UsageUpdate,
 } from '../types';
 import {
   ASPECT_RATIOS, CAMERA_PRESETS, CHAT_MODELS, enhancePromptWithGemini,
@@ -39,6 +39,7 @@ interface ChatViewProps {
   session: ChatSession | null;
   activeGem: CustomGem;
   onUpdateMessages: (messages: ChatMessage[], firstPrompt?: string) => void;
+  onUsageUpdate?: (usage?: UsageUpdate) => void;
   onOpenWhiskWithImage: (image: ImageAttachment) => void;
   onOpenFlowWithImage: (image: ImageAttachment) => void;
   onOpenLightbox: (item: LightboxItem) => void;
@@ -59,7 +60,7 @@ export function ChatView({
   realismMode, cameraPreset, seedInput, lockSeed,
   onChangeChatModel, onChangeImageModel, onChangeResolution, onChangeAspectRatio,
   onChangeRealismMode, onChangeCameraPreset, onChangeSeedInput, onChangeLockSeed,
-  session, activeGem, onUpdateMessages, onOpenWhiskWithImage, onOpenFlowWithImage,
+  session, activeGem, onUpdateMessages, onUsageUpdate, onOpenWhiskWithImage, onOpenFlowWithImage,
   onOpenLightbox, onSwitchToWhisk, onSwitchToFlow, darkMode, isDesktopView = false,
 }: ChatViewProps) {
   const [input, setInput] = useState('');
@@ -169,6 +170,7 @@ export function ChatView({
             })
           )
         );
+        results.forEach((r) => onUsageUpdate?.(r.usage));
         const allImages = results.flatMap((r) => r.images);
         const primarySeed = results[0]?.seed;
         if (primarySeed !== undefined && !lockSeed) onChangeSeedInput(String(primarySeed));
@@ -180,6 +182,7 @@ export function ChatView({
             images: allImages,
             seedUsed: primarySeed,
             modelUsed: results[0]?.modelUsed || imageModel,
+            usageLabel: results[0]?.usage?.costLabel,
             resolutionTier,
             aspectRatio,
           },
@@ -192,6 +195,7 @@ export function ChatView({
           signal: controller.signal,
           onChunk: (partial) => onUpdateMessages([...baseMessages, { ...initialModelMsg, text: partial }]),
         });
+        onUsageUpdate?.(result.usage);
         if (result.seed !== undefined && !lockSeed) onChangeSeedInput(String(result.seed));
         onUpdateMessages([
           ...baseMessages,
@@ -201,6 +205,7 @@ export function ChatView({
             images: result.images,
             seedUsed: result.seed,
             modelUsed: result.modelUsed || chatModel,
+            usageLabel: result.usage?.costLabel,
             resolutionTier: result.images?.length ? resolutionTier : undefined,
             aspectRatio: result.images?.length ? aspectRatio : undefined,
           },
@@ -289,14 +294,13 @@ export function ChatView({
 
   return (
     <div className="flex-1 flex flex-col min-h-0">
-      {/* SINGLE UNIFIED MODEL SELECTOR BAR */}
       <div className="px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           {isImageGenMode ? (
             <select
               value={imageModel}
               onChange={(e) => onChangeImageModel(e.target.value)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-medium outline-none cursor-pointer max-w-[240px] ${darkMode ? 'bg-[#1E1F20] text-[#8AB4F8] border border-[#8AB4F8]/40' : 'bg-blue-50 text-blue-900 border border-blue-200'}`}
+              className={`px-3 py-1.5 rounded-xl text-xs font-medium outline-none cursor-pointer max-w-[260px] ${darkMode ? 'bg-[#1E1F20] text-[#8AB4F8] border border-[#8AB4F8]/40' : 'bg-blue-50 text-blue-900 border border-blue-200'}`}
             >
               {IMAGE_MODELS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
             </select>
@@ -304,7 +308,7 @@ export function ChatView({
             <select
               value={chatModel}
               onChange={(e) => onChangeChatModel(e.target.value)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-medium outline-none cursor-pointer max-w-[240px] ${darkMode ? 'bg-[#1E1F20] text-zinc-200 border border-[#333537]' : 'bg-zinc-100 text-zinc-800 border border-zinc-200'}`}
+              className={`px-3 py-1.5 rounded-xl text-xs font-medium outline-none cursor-pointer max-w-[260px] ${darkMode ? 'bg-[#1E1F20] text-zinc-200 border border-[#333537]' : 'bg-zinc-100 text-zinc-800 border border-zinc-200'}`}
             >
               {CHAT_MODELS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
             </select>
@@ -336,7 +340,7 @@ export function ChatView({
               <div>
                 <h1 className="text-4xl sm:text-5xl font-semibold tracking-tight"><span className="gemini-gradient-text">Hello, {firstName}</span></h1>
                 <p className="text-base sm:text-lg text-zinc-400 mt-2">
-                  Gemini Chat • Whisk Image Remix • Flow Video — Auto-Fallback Ready.
+                  Gemini + Groq + Cloudflare + Pollinations — Auto-Fallback Ready.
                 </p>
               </div>
               <div className={`grid gap-3 ${isDesktopView ? 'grid-cols-4' : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'}`}>
@@ -427,7 +431,7 @@ export function ChatView({
                             )}
                           </div>
 
-                          <div className="flex items-center gap-1 px-1 text-zinc-500">
+                          <div className="flex flex-wrap items-center gap-1.5 px-1 text-zinc-500">
                             {msg.role === 'user' ? (
                               <>
                                 <button onClick={() => startEditingMessage(msg)} className="p-1.5 rounded-full hover:bg-white/10 hover:text-white transition text-xs flex items-center gap-1"><Pencil className="w-3.5 h-3.5" /> Edit</button>
@@ -438,7 +442,12 @@ export function ChatView({
                                 <button onClick={() => handleCopy(msg.id, msg.text)} className="p-1.5 rounded-full hover:bg-white/10 hover:text-white transition">{copiedId === msg.id ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}</button>
                                 <button onClick={() => handleRegenerateResponse(idx)} disabled={isSending} className="p-1.5 rounded-full hover:bg-white/10 hover:text-white transition disabled:opacity-40"><RotateCcw className="w-3.5 h-3.5" /></button>
                                 <button onClick={() => handleSpeak(msg.text)} className="p-1.5 rounded-full hover:bg-white/10 hover:text-white transition"><Volume2 className="w-3.5 h-3.5" /></button>
-                                {msg.modelUsed && <span className="ml-1 text-[10px] text-zinc-500 truncate max-w-[160px]">{msg.modelUsed}</span>}
+                                {msg.modelUsed && <span className="text-[10px] text-zinc-400 truncate max-w-[160px]">{msg.modelUsed}</span>}
+                                {msg.usageLabel && (
+                                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-[10px] text-emerald-300">
+                                    {msg.usageLabel}
+                                  </span>
+                                )}
                               </>
                             )}
                           </div>
