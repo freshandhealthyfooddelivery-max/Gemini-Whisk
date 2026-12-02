@@ -1,32 +1,49 @@
 import { GoogleGenAI, Part } from '@google/genai';
 import { getFirebaseIdToken } from '../lib/firebase';
 import {
-  AspectRatio, ChatMessage, CustomGem, ImageAttachment,
-  RealismStyle, ResolutionTier, WhiskCardItem,
+  AspectRatio,
+  ChatMessage,
+  CustomGem,
+  FlowCameraMotion,
+  ImageAttachment,
+  RealismStyle,
+  ResolutionTier,
+  WhiskCardItem,
 } from '../types';
 
 export const CHAT_MODELS = [
-  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (Fast)' },
-  { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (Smart)' },
+  { id: 'auto', label: '✨ Auto (Smart Fallback)' },
+  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (Fast & Smart)' },
+  { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (Coding & Logic)' },
+  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (Ultra Fast)' },
+  { id: '@cf/google/gemma-4-26b-a4b-it', label: 'Cloudflare Gemma 4 26B' },
 ] as const;
 
 export const IMAGE_MODELS = [
-  { id: 'flux-2-dev', label: 'FLUX.2 Dev Pro • Ultra-Real (Free)' },
-  { id: 'flux-2-klein-9b', label: 'FLUX.2 Studio 9B • HD (Free)' },
-  { id: 'lucid-origin', label: 'Leonardo Lucid Origin • Photo (Free)' },
-  { id: 'flux-2-klein-4b', label: 'FLUX.2 Turbo 4B • 1s (Free)' },
-  { id: 'imagen-4.0-ultra-generate-001', label: 'Google Imagen 4 Ultra (Billing/Fallback)' },
-  { id: 'imagen-4.0-generate-001', label: 'Google Imagen 4 (Billing/Fallback)' },
-  { id: 'gemini-nano-banana-2.1', label: 'Nano Banana 2.1 (Auto Fallback)' },
+  { id: 'auto', label: '✨ Auto (Smart Fallback • Best Realism)' },
+  { id: 'gemini-nano-banana-2.1', label: 'Google Nano Banana 2.1 (Ultra-Real)' },
+  { id: 'gemini-3-pro-image', label: 'Google Nano Banana Pro (14-Ref Studio)' },
+  { id: 'gemini-3.1-flash-image', label: 'Google Nano Banana 2 (Fast 4K)' },
+  { id: '@cf/black-forest-labs/flux-2-dev', label: 'Cloudflare FLUX.2 Dev (Multi-Ref)' },
+  { id: '@cf/black-forest-labs/flux-2-klein-9b', label: 'Cloudflare FLUX.2 Klein 9B' },
+  { id: '@cf/leonardo/lucid-origin', label: 'Cloudflare Leonardo Lucid Origin' },
+  { id: 'imagen-4.0-generate-001', label: 'Google Imagen 4 (Text-to-Image)' },
+] as const;
+
+export const FLOW_MODELS = [
+  { id: 'auto', label: '✨ Auto (Omni 1.2 → Flow Motion)' },
+  { id: 'gemini-omni-1.2-flash', label: 'Google Gemini Omni 1.2 Flash (Audio + Video)' },
+  { id: 'flow-storyboard', label: 'Flow Motion Storyboard (Free Unlimited)' },
 ] as const;
 
 export const REALISM_MODES: Array<{ value: RealismStyle; label: string }> = [
-  { value: 'photo', label: 'DSLR Ultra-Real' },
-  { value: 'cinematic', label: 'Kling Cinematic' },
+  { value: 'candid', label: '100% Real Life Candid (Zero AI Look)' },
+  { value: 'photo', label: 'DSLR Natural Portrait' },
+  { value: 'cinematic', label: 'Cinema 35mm Film' },
   { value: '3d', label: '3D Octane Studio' },
   { value: 'anime', label: 'Anime Film' },
   { value: 'art', label: 'Fine Art' },
-  { value: 'none', label: 'Raw Prompt' },
+  { value: 'none', label: 'Exact Raw Prompt' },
 ];
 
 export const CAMERA_PRESETS: Array<{ value: string; label: string }> = [
@@ -55,26 +72,36 @@ export const ASPECT_RATIOS: Array<{ value: AspectRatio; label: string }> = [
 export const RESOLUTION_TIERS: ResolutionTier[] = ['HD', 'FHD', 'UHD', '2K', '4K', '8K'];
 
 export const BUILTIN_GEMS: CustomGem[] = [
-  { id: 'default', name: 'Gemini Default', badge: 'General', systemInstruction: 'You are a helpful, fast, accurate AI assistant in Gemini Whisk Studio by NAHIM.' },
-  { id: 'coding', name: 'Code Architect', badge: 'Coding', systemInstruction: 'You are an expert software engineer. Provide clean, bug-free code with concise explanations.' },
-  { id: 'writer', name: 'Creative Writer', badge: 'Writing', systemInstruction: 'You are a creative writer and storyteller. Write engaging, expressive content.' },
+  { id: 'default', name: 'TriFlow Default', badge: 'General', systemInstruction: 'You are a helpful, accurate, creative AI assistant in TriFlow AI Studio (Gemini + Whisk + Flow).' },
+  { id: 'coding', name: 'Code Architect', badge: 'Coding', systemInstruction: 'You are an expert software engineer. Provide clean, bug-free production code with concise explanations.' },
+  { id: 'writer', name: 'Creative Writer', badge: 'Writing', systemInstruction: 'You are a creative writer and filmmaker. Write engaging, expressive stories and scripts.' },
   { id: 'translator', name: 'Bangla ↔ English Pro', badge: 'Translate', systemInstruction: 'You are an expert bilingual translator fluent in natural Bengali and English.' },
-  { id: 'prompt_pro', name: 'Image Director Pro', badge: 'Prompts', systemInstruction: 'You are an AI art director turning short ideas into vivid photorealistic prompts.' },
+  { id: 'prompt_pro', name: 'Visual Director', badge: 'Prompts', systemInstruction: 'You are an AI photography and film director turning short ideas into vivid photorealistic prompts.' },
 ];
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
-export const isBackendConfigured = Boolean(API_BASE_URL);
+const RESOLVED_API_ENDPOINT = API_BASE_URL ? `${API_BASE_URL}/api/gemini` : '/api/gemini';
+export const isBackendConfigured = true;
 
-async function callSecureBackend<T>(action: string, payload: unknown, signal?: AbortSignal): Promise<T> {
+async function callSecureBackend<T>(
+  action: string,
+  payload: unknown,
+  signal?: AbortSignal,
+  personalApiKey?: string
+): Promise<T> {
   const token = await getFirebaseIdToken();
-  const res = await fetch(`${API_BASE_URL}/api/gemini`, {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (personalApiKey?.trim()) headers['X-Gemini-Key'] = personalApiKey.trim();
+
+  const res = await fetch(RESOLVED_API_ENDPOINT, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    headers,
     body: JSON.stringify({ action, payload }),
     signal,
   });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Backend request failed.');
+  if (!res.ok) throw new Error(data.error || 'Request failed.');
   return data as T;
 }
 
@@ -93,16 +120,18 @@ function extractImagesFromParts(parts: Part[] = []): ImageAttachment[] {
 
 export async function enhancePromptWithGemini(apiKey: string, prompt: string): Promise<string> {
   if (!prompt.trim()) return prompt;
-  if (API_BASE_URL) {
-    const res = await callSecureBackend<{ text: string }>('enhance', { prompt });
+  try {
+    const res = await callSecureBackend<{ text: string }>('enhance', { prompt }, undefined, apiKey);
     return res.text;
+  } catch (err) {
+    if (!apiKey.trim()) throw err;
+    const ai = getDirectClient(apiKey);
+    const res = await ai.models.generateContent({
+      model: 'gemini-3.5-flash-lite',
+      contents: [{ role: 'user', parts: [{ text: `Rewrite into one ultra-realistic English real-life photo prompt (under 90 words): ${prompt}` }] }],
+    });
+    return res.text?.trim() || prompt;
   }
-  const ai = getDirectClient(apiKey);
-  const res = await ai.models.generateContent({
-    model: 'gemini-3.5-flash-lite',
-    contents: [{ role: 'user', parts: [{ text: `Rewrite into one ultra-realistic English DSLR prompt (under 90 words): ${prompt}` }] }],
-  });
-  return res.text?.trim() || prompt;
 }
 
 export async function streamGeminiChat(params: {
@@ -120,7 +149,7 @@ export async function streamGeminiChat(params: {
   seed?: number;
   signal?: AbortSignal;
   onChunk: (fullText: string) => void;
-}): Promise<{ text: string; images?: ImageAttachment[]; seed?: number }> {
+}): Promise<{ text: string; images?: ImageAttachment[]; seed?: number; modelUsed?: string }> {
   const contents = params.history.filter((m) => !m.isError).map((msg) => {
     const parts: Part[] = [];
     if (msg.text) parts.push({ text: msg.text });
@@ -135,32 +164,40 @@ export async function streamGeminiChat(params: {
 
   const sys = params.systemInstruction || BUILTIN_GEMS[0].systemInstruction;
 
-  if (API_BASE_URL) {
-    const res = await callSecureBackend<{ text: string; images?: ImageAttachment[]; seed?: number }>(
+  try {
+    const res = await callSecureBackend<{ text: string; images?: ImageAttachment[]; seed?: number; modelUsed?: string }>(
       'chat',
       {
-        model: params.model, contents, systemInstruction: sys,
-        imageModel: params.imageModel, aspectRatio: params.aspectRatio,
-        resolutionTier: params.resolutionTier, realismMode: params.realismMode,
-        cameraPreset: params.cameraPreset, seed: params.seed,
+        model: params.model,
+        contents,
+        systemInstruction: sys,
+        imageModel: params.imageModel,
+        aspectRatio: params.aspectRatio,
+        resolutionTier: params.resolutionTier,
+        realismMode: params.realismMode,
+        cameraPreset: params.cameraPreset,
+        seed: params.seed,
       },
-      params.signal
+      params.signal,
+      params.apiKey
     );
     params.onChunk(res.text);
     return res;
-  }
-
-  const ai = getDirectClient(params.apiKey);
-  const stream = await ai.models.generateContentStream({ model: params.model, contents, config: { systemInstruction: sys } });
-  let accumulated = '';
-  for await (const chunk of stream) {
-    if (params.signal?.aborted) break;
-    if (chunk.text) {
-      accumulated += chunk.text;
-      params.onChunk(accumulated);
+  } catch (err) {
+    if (!params.apiKey.trim()) throw err;
+    const ai = getDirectClient(params.apiKey);
+    const fallbackModel = params.model === 'auto' ? 'gemini-4-hydrogen' : params.model;
+    const stream = await ai.models.generateContentStream({ model: fallbackModel, contents, config: { systemInstruction: sys } });
+    let accumulated = '';
+    for await (const chunk of stream) {
+      if (params.signal?.aborted) break;
+      if (chunk.text) {
+        accumulated += chunk.text;
+        params.onChunk(accumulated);
+      }
     }
+    return { text: accumulated || 'No response returned.', modelUsed: fallbackModel };
   }
-  return { text: accumulated || 'No response returned.' };
 }
 
 export async function generateChatImage(params: {
@@ -175,7 +212,7 @@ export async function generateChatImage(params: {
   seed?: number;
   strictLock?: boolean;
   signal?: AbortSignal;
-}): Promise<{ text: string; images: ImageAttachment[]; seed?: number }> {
+}): Promise<{ text: string; images: ImageAttachment[]; seed?: number; modelUsed?: string }> {
   const parts: Part[] = [];
   if (params.attachments?.length) {
     if (params.strictLock) parts.push({ text: 'STRICT REFERENCE LOCK: Preserve exact face, outfit, colors, and details from attached reference image(s).' });
@@ -183,29 +220,36 @@ export async function generateChatImage(params: {
   }
   parts.push({ text: params.prompt });
 
-  if (API_BASE_URL) {
-    return callSecureBackend<{ text: string; images: ImageAttachment[]; seed?: number }>(
+  try {
+    return await callSecureBackend<{ text: string; images: ImageAttachment[]; seed?: number; modelUsed?: string }>(
       'chatImage',
       {
-        model: params.model, parts, aspectRatio: params.aspectRatio,
-        resolutionTier: params.resolutionTier, realismMode: params.realismMode,
-        cameraPreset: params.cameraPreset, seed: params.seed, strictLock: params.strictLock,
+        model: params.model,
+        parts,
+        aspectRatio: params.aspectRatio,
+        resolutionTier: params.resolutionTier,
+        realismMode: params.realismMode,
+        cameraPreset: params.cameraPreset,
+        seed: params.seed,
+        strictLock: params.strictLock,
       },
-      params.signal
+      params.signal,
+      params.apiKey
     );
+  } catch (err) {
+    if (!params.apiKey.trim()) throw err;
+    const ai = getDirectClient(params.apiKey);
+    const directModel = params.model === 'auto' ? 'gemini-nano-banana-2.1' : params.model;
+    const response = await ai.models.generateContent({
+      model: directModel,
+      contents: [{ role: 'user', parts }],
+      config: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio: params.aspectRatio, imageSize: '1K' } } as never,
+    });
+    const responseParts = response.candidates?.[0]?.content?.parts ?? [];
+    const images = extractImagesFromParts(responseParts);
+    if (!images.length) throw new Error('No image returned.');
+    return { text: `Created with ${directModel}`, images, seed: params.seed, modelUsed: directModel };
   }
-
-  const ai = getDirectClient(params.apiKey);
-  const response = await ai.models.generateContent({
-    model: params.model,
-    contents: [{ role: 'user', parts }],
-    config: { responseModalities: ['TEXT', 'IMAGE'], imageConfig: { aspectRatio: params.aspectRatio, imageSize: '1K' } },
-  });
-  const responseParts = response.candidates?.[0]?.content?.parts ?? [];
-  const images = extractImagesFromParts(responseParts);
-  const text = responseParts.filter((p) => p.text).map((p) => p.text).join('\n').trim();
-  if (!images.length) throw new Error(text || 'No image returned.');
-  return { text, images, seed: params.seed };
 }
 
 export async function describeReferenceImage(params: {
@@ -214,21 +258,23 @@ export async function describeReferenceImage(params: {
   category: 'subject' | 'scene' | 'style';
 }): Promise<string> {
   const guidance = {
-    subject: 'Describe the main subject (appearance, colors, clothing, key traits) in 1 concise phrase.',
+    subject: 'Describe the main subject (appearance, facial traits, clothing, colors) in 1 concise phrase.',
     scene: 'Describe the setting, lighting, and atmosphere in 1 concise phrase.',
-    style: 'Describe the artistic medium, palette, and style in 1 concise phrase.',
+    style: 'Describe the artistic medium, camera style, and palette in 1 concise phrase.',
   }[params.category];
 
-  if (API_BASE_URL) {
-    const res = await callSecureBackend<{ text: string }>('describe', { image: params.image, guidance });
+  try {
+    const res = await callSecureBackend<{ text: string }>('describe', { image: params.image, guidance }, undefined, params.apiKey);
     return res.text;
+  } catch (err) {
+    if (!params.apiKey.trim()) throw err;
+    const ai = getDirectClient(params.apiKey);
+    const response = await ai.models.generateContent({
+      model: 'gemini-3.5-flash-lite',
+      contents: [{ role: 'user', parts: [{ inlineData: { mimeType: params.image.mimeType, data: params.image.data } }, { text: guidance }] }],
+    });
+    return response.text?.trim() || '';
   }
-  const ai = getDirectClient(params.apiKey);
-  const response = await ai.models.generateContent({
-    model: 'gemini-3.5-flash-lite',
-    contents: [{ role: 'user', parts: [{ inlineData: { mimeType: params.image.mimeType, data: params.image.data } }, { text: guidance }] }],
-  });
-  return response.text?.trim() || '';
 }
 
 export async function generateWhiskComposition(params: {
@@ -247,7 +293,7 @@ export async function generateWhiskComposition(params: {
   strictLockAll?: boolean;
   refineSourceImage?: ImageAttachment;
   refineInstruction?: string;
-}): Promise<{ text: string; images: ImageAttachment[]; promptSummary: string; seed?: number }> {
+}): Promise<{ text: string; images: ImageAttachment[]; promptSummary: string; seed?: number; modelUsed?: string }> {
   const parts: Part[] = [];
   let hasLockedItem = Boolean(params.strictLockAll);
 
@@ -256,12 +302,12 @@ export async function generateWhiskComposition(params: {
     parts.push({ text: `Edit image 0 strictly preserving exact identity and layout while applying: "${params.refineInstruction}".` });
     parts.push({ inlineData: { mimeType: params.refineSourceImage.mimeType, data: params.refineSourceImage.data } });
   } else {
-    parts.push({ text: 'Synthesize ONE cohesive photorealistic high-quality image combining the SUBJECT, SCENE, and STYLE references below.' });
+    parts.push({ text: 'Synthesize ONE cohesive ultra-realistic image seamlessly combining the SUBJECT, SCENE, and STYLE references below.' });
     let imgCounter = 0;
     const appendGroup = (label: string, items: WhiskCardItem[]) => {
       items.forEach((item, idx) => {
         if (item.locked) hasLockedItem = true;
-        const lockNote = item.locked || params.strictLockAll ? ` [STRICT LOCK — keep exact identity/details from image ${imgCounter}]` : '';
+        const lockNote = item.locked || params.strictLockAll ? ` [STRICT LOCK — keep exact face/identity/details from image ${imgCounter}]` : '';
         if (item.image) {
           parts.push({ text: `[${label.toUpperCase()} #${idx + 1} | image ${imgCounter}]${lockNote}: ${item.text || `Match image ${imgCounter}.`}` });
           parts.push({ inlineData: { mimeType: item.image.mimeType, data: item.image.data } });
@@ -277,26 +323,37 @@ export async function generateWhiskComposition(params: {
     if (params.extraPrompt.trim()) parts.push({ text: `[ADDITIONAL DIRECTION]: ${params.extraPrompt.trim()}` });
   }
 
-  let result: { text: string; images: ImageAttachment[]; seed?: number };
-  if (API_BASE_URL) {
-    result = await callSecureBackend<{ text: string; images: ImageAttachment[]; seed?: number }>('whisk', {
-      model: params.model, parts, aspectRatio: params.aspectRatio,
-      resolutionTier: params.resolutionTier, realismMode: params.realismMode,
-      cameraPreset: params.cameraPreset, seed: params.seed,
-      strictLock: hasLockedItem, negativePrompt: params.negativePrompt,
-    });
-  } else {
+  let result: { text: string; images: ImageAttachment[]; seed?: number; modelUsed?: string };
+  try {
+    result = await callSecureBackend<{ text: string; images: ImageAttachment[]; seed?: number; modelUsed?: string }>(
+      'whisk',
+      {
+        model: params.model,
+        parts,
+        aspectRatio: params.aspectRatio,
+        resolutionTier: params.resolutionTier,
+        realismMode: params.realismMode,
+        cameraPreset: params.cameraPreset,
+        seed: params.seed,
+        strictLock: hasLockedItem,
+        negativePrompt: params.negativePrompt,
+      },
+      undefined,
+      params.apiKey
+    );
+  } catch (err) {
+    if (!params.apiKey.trim()) throw err;
     const ai = getDirectClient(params.apiKey);
+    const directModel = params.model === 'auto' ? 'gemini-nano-banana-2.1' : params.model;
     const response = await ai.models.generateContent({
-      model: params.model,
+      model: directModel,
       contents: [{ role: 'user', parts }],
-      config: { responseModalities: ['TEXT', 'IMAGE'], imageConfig: { aspectRatio: params.aspectRatio, imageSize: '1K' } },
+      config: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio: params.aspectRatio, imageSize: '1K' } } as never,
     });
     const outParts = response.candidates?.[0]?.content?.parts ?? [];
     const images = extractImagesFromParts(outParts);
-    const text = outParts.filter((p) => p.text).map((p) => p.text).join('\n').trim();
-    if (!images.length) throw new Error(text || 'Whisk generation failed.');
-    result = { text, images, seed: params.seed };
+    if (!images.length) throw new Error('Whisk generation failed.');
+    result = { text: `Created with ${directModel}`, images, seed: params.seed, modelUsed: directModel };
   }
 
   const summaryParts = [
@@ -306,4 +363,49 @@ export async function generateWhiskComposition(params: {
   ].filter(Boolean);
 
   return { ...result, promptSummary: params.refineInstruction || summaryParts.join(' • ') || 'Whisk Remix' };
-  }
+}
+
+export async function startFlowVideo(params: {
+  apiKey: string;
+  model: string;
+  prompt: string;
+  aspectRatio: '16:9' | '9:16';
+  durationSec: number;
+  resolution: '720p' | '1080p';
+  cameraMotion: FlowCameraMotion;
+  refImages?: ImageAttachment[];
+  previousInteractionId?: string;
+}): Promise<{
+  status: 'completed' | 'processing';
+  mode: 'video' | 'omni-async' | 'storyboard';
+  videoBase64?: string;
+  mimeType?: string;
+  frames?: ImageAttachment[];
+  interactionId?: string;
+  engineUsed: string;
+}> {
+  return callSecureBackend(
+    'flowStart',
+    {
+      model: params.model,
+      prompt: params.prompt,
+      aspectRatio: params.aspectRatio,
+      durationSec: params.durationSec,
+      resolution: params.resolution,
+      cameraMotion: params.cameraMotion,
+      refImages: params.refImages?.map((r) => ({ mimeType: r.mimeType, data: r.data })),
+      previousInteractionId: params.previousInteractionId,
+    },
+    undefined,
+    params.apiKey
+  );
+}
+
+export async function pollFlowVideoStatus(apiKey: string, interactionId: string): Promise<{
+  status: 'completed' | 'processing';
+  videoBase64?: string;
+  mimeType?: string;
+  interactionId: string;
+}> {
+  return callSecureBackend('flowStatus', { interactionId }, undefined, apiKey);
+                                }
