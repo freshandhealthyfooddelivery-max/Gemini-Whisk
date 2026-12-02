@@ -130,10 +130,22 @@ function detectImageIntent(contents: unknown): string | null {
   const last = contents[contents.length - 1] as { parts?: Part[] };
   const text = (last?.parts || []).filter((p) => p.text).map((p) => p.text).join(' ').trim();
   if (!text) return null;
-  const imgRegex =
-    /(create|generate|make|draw|paint|design|render)\s+(a|an|the)?\s*(ultra[- ]?real|realistic|photorealistic|candid|dslr)?\s*(image|photo|picture|portrait|wallpaper|logo|art)|ছবি\s*(তৈরি|বানাও|দাও|আঁকো|করে\s*দাও)/i;
-  if (imgRegex.test(text)) return text;
+
+  // Do not treat pure analysis questions as image generation
+  if (/(analyze|describe|explain|read|translate|কি লেখা|বিশ্লেষণ|ব্যাখ্যা|কী আছে)/i.test(text) && !/(বানাও|তৈরি|আঁকো|দাও|create|generate|draw|edit|change)/i.test(text)) {
+    return null;
+  }
+
+  const engRegex = /\b(create|generate|make|draw|paint|render|design)\b.*\b(image|photo|pic|picture|portrait|wallpaper|logo|art|man|woman|boy|girl|scene|cat|dog)\b/i;
+  const bnRegex = /(ছবি|ফটো|পিক|পিকচার).*(তৈরি|বানা|বানিয়ে|দাও|আঁক|জেনারেট|করে দাও)|(তৈরি|বানা|বানিয়ে|আঁক|জেনারেট).*(ছবি|ফটো|পিক)/i;
+
+  if (engRegex.test(text) || bnRegex.test(text)) return text;
   return null;
+}
+
+function extractImageTag(text: string): string | null {
+  const m = text.match(/\[\[GENERATE_IMAGE:\s*([\s\S]+?)\]\]/i);
+  return m ? m[1].trim() : null;
 }
 
 async function callCloudflareText(
@@ -253,14 +265,17 @@ async function callCloudflareImage(params: {
   height: number;
   seed: number;
   refImages?: Array<{ mimeType: string; data: string }>;
-}): Promise<{ mimeType: string; data: string; previewUrl: string } | null> {
+}): Promise<{ mimeType: string; data: string; previewUrl: string }> {
   const accountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim();
   const apiToken = process.env.CLOUDFLARE_API_TOKEN?.trim();
-  if (!accountId || !apiToken) return null;
+  if (!accountId || !apiToken) {
+    throw new Error('Missing CLOUDFLARE_ACCOUNT_ID or CLOUDFLARE_API_TOKEN');
+  }
 
   const url = `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/${params.model}`;
   const isFlux2Dev = params.model.includes('flux-2-dev');
   const isFlux2Klein = params.model.includes('flux-2-klein');
+  const isSchnell = params.model.includes('flux-1-schnell');
 
   let res: Response;
   if (isFlux2Dev || isFlux2Klein) {
@@ -271,7 +286,7 @@ async function callCloudflareImage(params: {
     form.append('seed', String(params.seed));
 
     if (isFlux2Dev) {
-      form.append('steps', '28');
+      form.append('steps', '25');
       form.append('guidance', '5.0');
     }
 
@@ -289,30 +304,38 @@ async function callCloudflareImage(params: {
       body: form,
     });
   } else {
+    const jsonBody = isSchnell
+      ? { prompt: params.prompt, steps: 6 }
+      : {
+          prompt: params.prompt,
+          width: params.width,
+          height: params.height,
+          seed: params.seed,
+          steps: 20,
+          guidance: 5.5,
+        };
+
     res = await fetch(url, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${apiToken}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({
-        prompt: params.prompt,
-        width: params.width,
-        height: params.height,
-        seed: params.seed,
-        steps: 24,
-        guidance: 5.5,
-      }),
+      body: JSON.stringify(jsonBody),
     });
   }
 
-  if (!res.ok) return null;
+  if (!res.ok) {
+    const errTxt = await res.text().catch(() => String(res.status));
+    throw new Error(`CF ${params.model} (${res.status}): ${errTxt.slice(0, 120)}`);
+  }
+
   const contentType = res.headers.get('content-type') || '';
 
   if (contentType.includes('application/json')) {
     const json = (await res.json()) as { result?: { image?: string } };
     const b64 = json.result?.image;
-    if (!b64) return null;
+    if (!b64) throw new Error(`CF ${params.model}: empty JSON image`);
     const clean = b64.replace(/^data:image\/\w+;base64,/, '');
     return {
       mimeType: 'image/jpeg',
@@ -399,11 +422,12 @@ async function generateHyperRealImage(
     'gemini-nano-banana-2.1',
     'gemini-3-pro-image',
     'gemini-3.1-flash-image',
-    'gemini-3.1-flash-lite-image',
+    'gemini-2.5-flash-image',
   ];
   const cloudflareChain = [
     '@cf/black-forest-labs/flux-2-dev',
     '@cf/black-forest-labs/flux-2-klein-9b',
+    '@cf/black-forest-labs/flux-1-schnell',
     '@cf/leonardo/lucid-origin',
     '@cf/black-forest-labs/flux-2-klein-4b',
   ];
@@ -414,6 +438,8 @@ async function generateHyperRealImage(
   for (const m of [...googleNativeDefault, ...cloudflareChain, 'imagen-4.0-generate-001']) {
     if (!pipeline.includes(m)) pipeline.push(m);
   }
+
+  const errors: string[] = [];
 
   for (const modelId of pipeline) {
     if (ai && modelId.startsWith('gemini-')) {
@@ -438,7 +464,7 @@ async function generateHyperRealImage(
             responseModalities: ['IMAGE'],
             imageConfig: {
               aspectRatio: params.aspectRatio || '1:1',
-              imageSize: toGeminiImageSize(params.resolutionTier),
+              imageSize: modelId === 'gemini-2.5-flash-image' ? '1K' : toGeminiImageSize(params.resolutionTier),
             },
           } as never,
         });
@@ -451,8 +477,8 @@ async function generateHyperRealImage(
             engine: choice === 'auto' ? `Auto → ${modelId}` : modelId,
           };
         }
-      } catch {
-        // Fallback to next engine
+      } catch (err) {
+        errors.push(`${modelId}: ${err instanceof Error ? err.message.slice(0, 80) : 'failed'}`);
       }
     }
 
@@ -478,8 +504,8 @@ async function generateHyperRealImage(
             engine: choice === 'auto' ? `Auto → ${modelId}` : modelId,
           };
         }
-      } catch {
-        // Fallback to next
+      } catch (err) {
+        errors.push(`${modelId}: ${err instanceof Error ? err.message.slice(0, 80) : 'failed'}`);
       }
     }
 
@@ -493,16 +519,14 @@ async function generateHyperRealImage(
           seed: usedSeed,
           refImages: params.refImages,
         });
-        if (cfImg) {
-          const shortName = modelId.split('/').pop() || modelId;
-          return {
-            image: cfImg,
-            seed: usedSeed,
-            engine: choice === 'auto' ? `Auto → Cloudflare ${shortName}` : `Cloudflare ${shortName}`,
-          };
-        }
-      } catch {
-        // Fallback to next
+        const shortName = modelId.split('/').pop() || modelId;
+        return {
+          image: cfImg,
+          seed: usedSeed,
+          engine: choice === 'auto' ? `Auto → Cloudflare ${shortName}` : `Cloudflare ${shortName}`,
+        };
+      } catch (err) {
+        errors.push(err instanceof Error ? err.message.slice(0, 90) : `${modelId} failed`);
       }
     }
   }
@@ -533,9 +557,7 @@ async function generateHyperRealImage(
     }
   }
 
-  throw new Error(
-    'All image engines are unavailable. Check GEMINI_API_KEY & CLOUDFLARE_API_TOKEN in Vercel.'
-  );
+  throw new Error(`Image engines failed: ${errors.slice(0, 3).join(' | ')}`);
 }
 
 function extractVideoFromInteraction(data: Record<string, unknown>, apiKey: string) {
@@ -646,12 +668,39 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         });
       }
 
+      const imageCapabilityInstruction = `${payload.systemInstruction || ''}\n\nIMPORTANT SYSTEM CAPABILITY: You ARE inside TriFlow AI, which HAS built-in real-time photorealistic image generation and video generation engines. NEVER say you cannot generate images, NEVER say you lack an image generation system, and NEVER tell the user to use another AI to make images. Whenever the user asks you to create, draw, make, edit, or generate ANY image/photo/picture (in Bangla, Banglish, or English), respond ONLY with: [[GENERATE_IMAGE: <detailed English photorealistic prompt preserving every user detail>]] and nothing else.`;
+
       const result = await generateTextWithFallback(
         ai,
         payload.model || 'auto',
         payload.contents,
-        payload.systemInstruction
+        imageCapabilityInstruction
       );
+
+      const taggedPrompt = extractImageTag(result.text);
+      if (taggedPrompt) {
+        const lastTurn = Array.isArray(payload.contents)
+          ? (payload.contents[payload.contents.length - 1] as { parts?: Part[] })
+          : undefined;
+        const refImages = extractImages(lastTurn?.parts || []);
+        const generated = await generateHyperRealImage(ai, {
+          prompt: taggedPrompt,
+          modelChoice: payload.imageModel || 'auto',
+          aspectRatio: payload.aspectRatio,
+          resolutionTier: payload.resolutionTier,
+          realismMode: payload.realismMode,
+          cameraPreset: payload.cameraPreset,
+          seed: payload.seed,
+          refImages,
+        });
+        return res.status(200).json({
+          text: `Generated with **${generated.engine}**`,
+          images: [generated.image],
+          seed: generated.seed,
+          modelUsed: generated.engine,
+        });
+      }
+
       return res.status(200).json({ text: result.text, modelUsed: result.modelUsed });
     }
 
@@ -755,7 +804,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             }
           }
         } catch {
-          // Omni requires Paid Tier 1; gracefully falls back to Flow Motion Storyboard below
+          // Fallback to Flow Motion Storyboard below
         }
       }
 
