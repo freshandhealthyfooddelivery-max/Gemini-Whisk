@@ -1,9 +1,12 @@
-export type AppMode = 'chat' | 'whisk' | 'gallery';
+export type AppMode = 'chat' | 'whisk' | 'flow' | 'gallery';
 export type AspectRatio = '1:1' | '16:9' | '9:16' | '4:3' | '3:4' | '21:9' | '3:2' | '2:3' | '4:5';
 export type ResolutionTier = 'HD' | 'FHD' | 'UHD' | '2K' | '4K' | '8K';
-export type RealismStyle = 'photo' | 'cinematic' | 'anime' | '3d' | 'art' | 'none';
+export type RealismStyle = 'candid' | 'photo' | 'cinematic' | 'anime' | '3d' | 'art' | 'none';
 export type WhiskCategory = 'subject' | 'scene' | 'style';
 export type GemId = string;
+
+export type FlowModeType = 'text-to-video' | 'frames-to-video' | 'ingredients';
+export type FlowCameraMotion = 'auto' | 'dolly-in' | 'pan-left' | 'pan-right' | 'orbit' | 'handheld' | 'static';
 
 export interface CustomGem {
   id: string;
@@ -13,10 +16,10 @@ export interface CustomGem {
 }
 
 export interface ImageAdjustments {
-  brightness: number; // 100 default
-  contrast: number;   // 100 default
-  saturate: number;   // 100 default
-  warmth: number;     // 0 default
+  brightness: number;
+  contrast: number;
+  saturate: number;
+  warmth: number;
 }
 
 export interface ImageAttachment {
@@ -65,5 +68,20 @@ export interface WhiskGeneration {
   resolutionTier?: ResolutionTier;
   model: string;
   seed?: number;
+  createdAt: number;
+}
+
+export interface FlowGeneration {
+  id: string;
+  videoUrl: string;
+  mimeType: string;
+  thumbnail?: ImageAttachment;
+  prompt: string;
+  aspectRatio: '16:9' | '9:16';
+  durationSec: number;
+  resolution: '720p' | '1080p';
+  cameraMotion: FlowCameraMotion;
+  engineUsed: string;
+  interactionId?: string;
   createdAt: number;
 }
