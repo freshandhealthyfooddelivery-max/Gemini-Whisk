@@ -58,9 +58,13 @@ export async function signInWithGoogle(): Promise<User> {
   return result.user;
 }
 
-export async function getFirebaseIdToken(): Promise<string> {
-  if (!auth?.currentUser) throw new Error('Please sign in first.');
-  return auth.currentUser.getIdToken();
+export async function getFirebaseIdToken(): Promise<string | null> {
+  if (!auth?.currentUser) return null;
+  try {
+    return await auth.currentUser.getIdToken();
+  } catch {
+    return null;
+  }
 }
 
 export async function signOutUser(): Promise<void> {
