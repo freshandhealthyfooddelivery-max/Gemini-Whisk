@@ -131,7 +131,6 @@ function detectImageIntent(contents: unknown): string | null {
   const text = (last?.parts || []).filter((p) => p.text).map((p) => p.text).join(' ').trim();
   if (!text) return null;
 
-  // Do not treat pure analysis questions as image generation
   if (/(analyze|describe|explain|read|translate|কি লেখা|বিশ্লেষণ|ব্যাখ্যা|কী আছে)/i.test(text) && !/(বানাও|তৈরি|আঁকো|দাও|create|generate|draw|edit|change)/i.test(text)) {
     return null;
   }
@@ -158,7 +157,6 @@ async function callCloudflareText(
 
   const cfModels = [
     '@cf/google/gemma-4-26b-a4b-it',
-    '@cf/deepseek-ai/deepseek-v4.1-flash-1017',
     '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
   ];
 
@@ -269,13 +267,14 @@ async function callCloudflareImage(params: {
   const accountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim();
   const apiToken = process.env.CLOUDFLARE_API_TOKEN?.trim();
   if (!accountId || !apiToken) {
-    throw new Error('Missing CLOUDFLARE_ACCOUNT_ID or CLOUDFLARE_API_TOKEN');
+    throw new Error('Missing CLOUDFLARE_ACCOUNT_ID or CLOUDFLARE_API_TOKEN in Vercel');
   }
 
   const url = `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/${params.model}`;
   const isFlux2Dev = params.model.includes('flux-2-dev');
   const isFlux2Klein = params.model.includes('flux-2-klein');
   const isSchnell = params.model.includes('flux-1-schnell');
+  const isSdxlLight = params.model.includes('stable-diffusion-xl-lightning');
 
   let res: Response;
   if (isFlux2Dev || isFlux2Klein) {
@@ -305,14 +304,14 @@ async function callCloudflareImage(params: {
     });
   } else {
     const jsonBody = isSchnell
-      ? { prompt: params.prompt, steps: 6 }
+      ? { prompt: params.prompt, steps: 8 }
+      : isSdxlLight
+      ? { prompt: params.prompt }
       : {
           prompt: params.prompt,
           width: params.width,
           height: params.height,
           seed: params.seed,
-          steps: 20,
-          guidance: 5.5,
         };
 
     res = await fetch(url, {
@@ -327,7 +326,7 @@ async function callCloudflareImage(params: {
 
   if (!res.ok) {
     const errTxt = await res.text().catch(() => String(res.status));
-    throw new Error(`CF ${params.model} (${res.status}): ${errTxt.slice(0, 120)}`);
+    throw new Error(`CF ${params.model.split('/').pop()} (${res.status}): ${errTxt.slice(0, 140)}`);
   }
 
   const contentType = res.headers.get('content-type') || '';
@@ -335,7 +334,7 @@ async function callCloudflareImage(params: {
   if (contentType.includes('application/json')) {
     const json = (await res.json()) as { result?: { image?: string } };
     const b64 = json.result?.image;
-    if (!b64) throw new Error(`CF ${params.model}: empty JSON image`);
+    if (!b64) throw new Error(`CF ${params.model.split('/').pop()}: empty JSON image`);
     const clean = b64.replace(/^data:image\/\w+;base64,/, '');
     return {
       mimeType: 'image/jpeg',
@@ -347,6 +346,43 @@ async function callCloudflareImage(params: {
   const buf = Buffer.from(await res.arrayBuffer());
   const data = buf.toString('base64');
   const mimeType = contentType.split(';')[0] || 'image/png';
+  return {
+    mimeType,
+    data,
+    previewUrl: `data:${mimeType};base64,${data}`,
+  };
+}
+
+async function callPollinationsImage(params: {
+  model: string;
+  prompt: string;
+  width: number;
+  height: number;
+  seed: number;
+}): Promise<{ mimeType: string; data: string; previewUrl: string }> {
+  const apiKey = process.env.POLLINATIONS_API_KEY?.trim();
+  if (!apiKey) {
+    throw new Error('Missing POLLINATIONS_API_KEY in Vercel');
+  }
+
+  const cleanModel = params.model.replace(/^pollinations:/, '') || 'flux';
+  const encodedPrompt = encodeURIComponent(params.prompt.slice(0, 1000));
+  const url = `https://gen.pollinations.ai/image/${encodedPrompt}?model=${encodeURIComponent(cleanModel)}&width=${params.width}&height=${params.height}&seed=${params.seed}&nologo=true&enhance=false`;
+
+  const res = await fetch(url, {
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+    },
+  });
+
+  if (!res.ok) {
+    const errTxt = await res.text().catch(() => String(res.status));
+    throw new Error(`Pollinations ${cleanModel} (${res.status}): ${errTxt.slice(0, 140)}`);
+  }
+
+  const buf = Buffer.from(await res.arrayBuffer());
+  const data = buf.toString('base64');
+  const mimeType = res.headers.get('content-type')?.split(';')[0] || 'image/jpeg';
   return {
     mimeType,
     data,
@@ -377,9 +413,9 @@ async function synthesizeFluxPrompt(
           ...parts,
           {
             text: `You are a precision visual translator and photography director.
-Translate and structure the user's exact request (whether in Bangla or English) into ONE accurate English image prompt (under 150 words).
+Translate and structure the user's exact request (whether in Bangla or English) into ONE accurate English image prompt (under 140 words).
 STRICT RULES:
-1. Keep 100% of EVERY detail the user asked for (exact person count, age, ethnicity/Bangladeshi appearance if implied, clothing, pose, expression, objects, action, camera angle, background, and lighting). Do NOT invent random objects or change their scene.
+1. Keep 100% of EVERY detail the user asked for (exact person count, age, ethnicity/Bangladeshi appearance if implied, clothing, pose, expression, objects, action, camera angle, background, and lighting).
 2. Describe real human anatomy and natural unedited photographic reality (natural skin pores, realistic lighting, genuine fabric, normal eyes and hands).
 3. ${identityLockBlock}
 4. ${negNote}
@@ -418,31 +454,53 @@ async function generateHyperRealImage(
     ? `${params.prompt}. ${suffix}`.slice(0, 1800)
     : params.prompt.slice(0, 1800);
 
-  const googleNativeDefault = [
+  const googleChain = [
     'gemini-nano-banana-2.1',
     'gemini-3-pro-image',
     'gemini-3.1-flash-image',
     'gemini-2.5-flash-image',
   ];
-  const cloudflareChain = [
-    '@cf/black-forest-labs/flux-2-dev',
-    '@cf/black-forest-labs/flux-2-klein-9b',
-    '@cf/black-forest-labs/flux-1-schnell',
-    '@cf/leonardo/lucid-origin',
-    '@cf/black-forest-labs/flux-2-klein-4b',
+
+  // Best quality-first Cloudflare chain, falling back to high-capacity fast models
+  const cfChain = params.refImages?.length
+    ? [
+        '@cf/black-forest-labs/flux-2-dev',
+        '@cf/black-forest-labs/flux-2-klein-9b',
+        '@cf/black-forest-labs/flux-2-klein-4b',
+        '@cf/black-forest-labs/flux-1-schnell',
+      ]
+    : [
+        '@cf/black-forest-labs/flux-2-klein-9b',
+        '@cf/black-forest-labs/flux-2-dev',
+        '@cf/leonardo/phoenix-1.0',
+        '@cf/leonardo/lucid-origin',
+        '@cf/black-forest-labs/flux-2-klein-4b',
+        '@cf/black-forest-labs/flux-1-schnell',
+        '@cf/bytedance/stable-diffusion-xl-lightning',
+      ];
+
+  const pollinationsChain = [
+    'pollinations:nanobanana',
+    'pollinations:seedream',
+    'pollinations:zimage',
+    'pollinations:flux',
   ];
 
   const pipeline: string[] = [];
   const choice = params.modelChoice || 'auto';
   if (choice !== 'auto') pipeline.push(choice);
-  for (const m of [...googleNativeDefault, ...cloudflareChain, 'imagen-4.0-generate-001']) {
+  for (const m of [...googleChain, ...cfChain, ...pollinationsChain, 'imagen-4.0-generate-001']) {
     if (!pipeline.includes(m)) pipeline.push(m);
   }
 
-  const errors: string[] = [];
+  let googleErrorNote = '';
+  const cfErrors: string[] = [];
+  const polliErrors: string[] = [];
+  let skipRemainingPaidGoogle = false;
 
   for (const modelId of pipeline) {
     if (ai && modelId.startsWith('gemini-')) {
+      if (skipRemainingPaidGoogle && modelId !== choice) continue;
       try {
         const geminiParts: Part[] = [];
         if (params.refImages?.length) {
@@ -478,11 +536,16 @@ async function generateHyperRealImage(
           };
         }
       } catch (err) {
-        errors.push(`${modelId}: ${err instanceof Error ? err.message.slice(0, 80) : 'failed'}`);
+        const msg = err instanceof Error ? err.message : 'failed';
+        googleErrorNote = `${modelId}: ${msg.slice(0, 90)}`;
+        if (msg.includes('429') || msg.includes('quota') || msg.includes('RESOURCE_EXHAUSTED')) {
+          skipRemainingPaidGoogle = true;
+        }
       }
     }
 
     if (ai && modelId.startsWith('imagen-') && !params.refImages?.length) {
+      if (skipRemainingPaidGoogle && modelId !== choice) continue;
       try {
         const imgRes = await ai.models.generateImages({
           model: modelId,
@@ -505,7 +568,7 @@ async function generateHyperRealImage(
           };
         }
       } catch (err) {
-        errors.push(`${modelId}: ${err instanceof Error ? err.message.slice(0, 80) : 'failed'}`);
+        googleErrorNote = `${modelId}: ${err instanceof Error ? err.message.slice(0, 90) : 'failed'}`;
       }
     }
 
@@ -526,38 +589,34 @@ async function generateHyperRealImage(
           engine: choice === 'auto' ? `Auto → Cloudflare ${shortName}` : `Cloudflare ${shortName}`,
         };
       } catch (err) {
-        errors.push(err instanceof Error ? err.message.slice(0, 90) : `${modelId} failed`);
+        cfErrors.push(err instanceof Error ? err.message : `${modelId} failed`);
+      }
+    }
+
+    if (modelId.startsWith('pollinations:')) {
+      try {
+        const polliImg = await callPollinationsImage({
+          model: modelId,
+          prompt: finalPrompt,
+          width,
+          height,
+          seed: usedSeed,
+        });
+        const shortName = modelId.replace('pollinations:', '');
+        return {
+          image: polliImg,
+          seed: usedSeed,
+          engine: choice === 'auto' ? `Auto → Pollinations ${shortName}` : `Pollinations ${shortName}`,
+        };
+      } catch (err) {
+        polliErrors.push(err instanceof Error ? err.message : `${modelId} failed`);
       }
     }
   }
 
-  const baseApiUrl = process.env.FREE_IMAGE_API_URL?.trim();
-  if (baseApiUrl) {
-    const cleanBaseUrl = baseApiUrl.replace(/\/+$/, '');
-    const encodedPrompt = encodeURIComponent(finalPrompt);
-    const cfModel =
-      params.realismMode === 'anime'
-        ? 'flux-anime'
-        : params.realismMode === '3d'
-        ? 'flux-3d'
-        : 'flux-realism';
-
-    const imgRes = await fetch(
-      `${cleanBaseUrl}/${encodedPrompt}?width=${width}&height=${height}&model=${cfModel}&seed=${usedSeed}&nologo=true&enhance=false`
-    );
-    if (imgRes.ok) {
-      const arrayBuffer = await imgRes.arrayBuffer();
-      const base64Data = Buffer.from(arrayBuffer).toString('base64');
-      const mimeType = imgRes.headers.get('content-type')?.split(';')[0] || 'image/jpeg';
-      return {
-        image: { mimeType, data: base64Data, previewUrl: `data:${mimeType};base64,${base64Data}` },
-        seed: usedSeed,
-        engine: 'Auto → Free Backup Engine',
-      };
-    }
-  }
-
-  throw new Error(`Image engines failed: ${errors.slice(0, 3).join(' | ')}`);
+  throw new Error(
+    `Google: ${googleErrorNote || '0 quota'} || CF: ${cfErrors[0] || 'Unavailable'} || Pollinations: ${polliErrors[0] || 'Unavailable'}`
+  );
 }
 
 function extractVideoFromInteraction(data: Record<string, unknown>, apiKey: string) {
@@ -594,7 +653,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       try {
         await getAuth().verifyIdToken(token);
       } catch {
-        // Allow seamless fallback for guest mode
+        // Allow guest mode
       }
     }
 
