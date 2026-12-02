@@ -35,10 +35,17 @@ function aspectRatioToSize(ratio?: string, tier?: string): { width: number; heig
   const highRes = tier && tier !== 'HD';
   const base = highRes ? 1280 : 1024;
   const ratioMap: Record<string, [number, number]> = {
-    '1:1': [1, 1], '16:9': [16, 9], '9:16': [9, 16], '4:3': [4, 3],
-    '3:4': [3, 4], '21:9': [21, 9], '3:2': [3, 2], '2:3': [2, 3], '4:5': [4, 5],
+    '1:1':,
+    '16:9':,
+    '9:16':,
+    '4:3':,
+    '3:4':,
+    '21:9':,
+    '3:2':,
+    '2:3':,
+    '4:5':,
   };
-  const [rw, rh] = ratioMap[ratio || '1:1'] || [1, 1];
+  const [rw, rh] = ratioMap[ratio || '1:1'] ||;
   if (rw === rh) return { width: round16(base), height: round16(base) };
   if (rw > rh) {
     const w = highRes ? 1408 : 1280;
@@ -58,25 +65,25 @@ function toImagenAspect(ratio?: string): string {
 
 function buildRealismSuffix(realismMode?: string, cameraPreset?: string, tier?: string): string {
   const styleMap: Record<string, string> = {
-    photo: 'raw candid DSLR photograph, natural skin pores and imperfections, realistic subsurface scattering, authentic optical depth of field, natural color grading, no plastic skin, no CGI gloss',
-    cinematic: 'shot on ARRI Alexa 65 anamorphic lens, film grain, dramatic volumetric lighting, blockbuster movie still, rich shadows, natural highlights',
+    photo: 'authentic unedited candid photograph shot on Sony A7R V, natural human skin texture with visible pores, fine facial hair, natural skin blemishes and subsurface scattering, realistic catchlights in eyes, natural daylight, real life photography, NOT 3D render, NOT CGI, NOT airbrushed, NOT plastic skin, no artificial smoothing',
+    cinematic: '35mm film still shot on ARRI Alexa 65, Kodak Vision3 500T film grain, dramatic natural chiaroscuro lighting, realistic skin imperfections, authentic depth of field, movie scene still, not CGI',
     anime: 'high-budget theatrical anime film still, crisp cel shading, expressive lighting, detailed backgrounds',
     '3d': 'photorealistic 3D studio octane render, physically based materials, global illumination, softbox reflections',
     art: 'museum-grade fine art oil and gouache painting, expressive brushwork, rich canvas texture',
-    none: '',
+    none: 'authentic real life photograph, natural skin pores, realistic lighting, shot on 35mm DSLR camera',
   };
   const camMap: Record<string, string> = {
-    portrait85: '85mm f/1.4 prime portrait lens, creamy bokeh',
-    street35: '35mm f/2.0 documentary street photography',
-    macro: '100mm macro lens, extreme micro-detail',
-    drone: 'aerial drone wide-angle shot, crisp horizon',
-    golden: 'warm golden hour sunlight, rim lighting',
-    studio: 'commercial softbox studio lighting, crisp edges',
-    neon: 'moody night rain reflections, neon rim light',
-    auto: '',
+    portrait85: '85mm f/1.4 GM prime portrait lens, shallow depth of field, creamy optical bokeh, sharp focus on iris',
+    street35: '35mm f/1.8 documentary street photography, natural ambient lighting, candid moment',
+    macro: '100mm f/2.8 macro lens, extreme micro-detail on skin and fabric weave',
+    drone: 'aerial DJI Mavic 3 Pro wide-angle shot, crisp natural horizon',
+    golden: 'warm golden hour natural sunlight, soft rim light on hair, natural shadows',
+    studio: 'professional Hasselblad medium format studio portrait, soft natural key light, crisp detail',
+    neon: 'moody night street rain reflections, realistic ambient neon glow on wet skin',
+    auto: '50mm f/1.4 natural perspective lens, true-to-life colors, sharp focus',
   };
-  const tierBoost = tier && tier !== 'HD' ? 'ultra-sharp fine textures, high resolution detail' : '';
-  return [styleMap[realismMode || 'photo'] || '', camMap[cameraPreset || 'auto'] || '', tierBoost]
+  const tierBoost = tier && tier !== 'HD' ? 'ultra-detailed raw photo, tack sharp focus, natural filmic grain' : '';
+  return [styleMap[realismMode || 'photo'] || styleMap.photo, camMap[cameraPreset || 'auto'] || camMap.auto, tierBoost]
     .filter(Boolean)
     .join(', ');
 }
@@ -88,7 +95,7 @@ async function generateTextWithFallback(
   systemInstruction?: string
 ): Promise<string> {
   const candidates = Array.from(
-    new Set([primaryModel, 'gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-2.5-flash'])
+    new Set([primaryModel, 'gemini-2.5-flash', 'gemini-2.0-flash'])
   );
   let lastError: unknown;
   for (const model of candidates) {
@@ -106,22 +113,19 @@ async function generateTextWithFallback(
   throw lastError instanceof Error ? lastError : new Error('Text models are currently busy.');
 }
 
-async function generateWithCloudflare(params: {
-  prompt: string;
-  modelChoice: string;
-  aspectRatio?: string;
-  resolutionTier?: string;
-  realismMode?: string;
-  cameraPreset?: string;
-  seed?: number;
-  refImages?: Array<{ mimeType: string; data: string }>;
-}) {
-  const accountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim();
-  const apiToken = process.env.CLOUDFLARE_API_TOKEN?.trim();
-  if (!accountId || !apiToken) {
-    throw new Error('Missing CLOUDFLARE_ACCOUNT_ID or CLOUDFLARE_API_TOKEN on Vercel.');
+async function generateHyperRealImage(
+  ai: GoogleGenAI,
+  params: {
+    prompt: string;
+    modelChoice: string;
+    aspectRatio?: string;
+    resolutionTier?: string;
+    realismMode?: string;
+    cameraPreset?: string;
+    seed?: number;
+    refImages?: Array<{ mimeType: string; data: string }>;
   }
-
+) {
   const { width, height } = aspectRatioToSize(params.aspectRatio, params.resolutionTier);
   const usedSeed =
     typeof params.seed === 'number' && Number.isFinite(params.seed)
@@ -129,90 +133,86 @@ async function generateWithCloudflare(params: {
       : Math.floor(Math.random() * 2147483647);
 
   const suffix = buildRealismSuffix(params.realismMode, params.cameraPreset, params.resolutionTier);
-  const finalPrompt = suffix ? `${params.prompt}, ${suffix}`.slice(0, 2000) : params.prompt.slice(0, 2000);
+  const finalPrompt = suffix ? `${params.prompt}, ${suffix}`.slice(0, 1500) : params.prompt.slice(0, 1500);
 
-  let cfRes: Response;
-  let engineName = 'FLUX.2 Dev Pro';
-
-  if (params.modelChoice === 'lucid-origin' && (!params.refImages || !params.refImages.length)) {
-    engineName = 'Leonardo Lucid Origin';
-    cfRes = await fetch(
-      `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/@cf/leonardo/lucid-origin`,
-      {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${apiToken}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt: finalPrompt, width, height, seed: usedSeed, num_steps: 26, guidance: 4.5 }),
-      }
-    );
-  } else if (params.modelChoice === 'flux-1-schnell' && (!params.refImages || !params.refImages.length)) {
-    engineName = 'FLUX.1 Schnell';
-    cfRes = await fetch(
-      `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/@cf/black-forest-labs/flux-1-schnell`,
-      {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${apiToken}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt: finalPrompt, steps: 4, seed: usedSeed }),
-      }
-    );
-  } else {
-    const modelMap: Record<string, [string, string]> = {
-      'flux-2-klein-4b': ['@cf/black-forest-labs/flux-2-klein-4b', 'FLUX.2 Klein 4B'],
-      'flux-2-klein-9b': ['@cf/black-forest-labs/flux-2-klein-9b', 'FLUX.2 Klein 9B HD'],
-      'flux-2-dev': ['@cf/black-forest-labs/flux-2-dev', 'FLUX.2 Dev Pro'],
-      'imagen-4.0-generate-001': ['@cf/black-forest-labs/flux-2-dev', 'FLUX.2 Dev Pro'],
-      'imagen-4.0-ultra-generate-001': ['@cf/black-forest-labs/flux-2-dev', 'FLUX.2 Dev Pro'],
-    };
-    const [cfModel, label] = modelMap[params.modelChoice] || ['@cf/black-forest-labs/flux-2-dev', 'FLUX.2 Dev Pro'];
-    engineName = label;
-
-    const form = new FormData();
-    form.append('prompt', finalPrompt);
-    form.append('width', String(width));
-    form.append('height', String(height));
-    form.append('seed', String(usedSeed));
-    if (cfModel.endsWith('flux-2-dev')) form.append('steps', '20');
-
+  // ১. Google Gemini Native Image (যদি ফ্রি কোটা থাকে)
+  try {
+    const geminiParts: Part[] = [];
     if (params.refImages?.length) {
-      params.refImages.slice(0, 4).forEach((img, idx) => {
-        const buf = Buffer.from(img.data, 'base64');
-        form.append(`input_image_${idx}`, new Blob([buf], { type: img.mimeType || 'image/jpeg' }), `ref_${idx}.jpg`);
+      params.refImages.slice(0, 3).forEach((img) => {
+        geminiParts.push({ inlineData: { mimeType: img.mimeType, data: img.data } });
       });
     }
+    geminiParts.push({ text: `Generate an ultra-realistic, indistinguishable from real life photograph: ${finalPrompt}` });
 
-    cfRes = await fetch(
-      `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/${cfModel}`,
-      { method: 'POST', headers: { Authorization: `Bearer ${apiToken}` }, body: form }
-    );
+    const gemRes = await ai.models.generateContent({
+      model: 'gemini-2.0-flash-exp-image-generation',
+      contents: [{ role: 'user', parts: geminiParts }],
+      config: {
+        responseModalities: ['IMAGE'],
+      } as never,
+    });
+    const outParts = gemRes.candidates?.[0]?.content?.parts ?? [];
+    const imgs = extractImages(outParts);
+    if (imgs.length > 0) {
+      return {
+        image: imgs[0],
+        seed: usedSeed,
+        engine: 'Gemini Photoreal Ultra',
+      };
+    }
+  } catch {
+    // লিমিট শেষ হলে Vercel-এর সিকিউর ফ্রি ইঞ্জিনে চলে যাবে
   }
 
-  if (!cfRes.ok) {
-    engineName = 'FLUX.2 Klein 4B';
-    const fallbackForm = new FormData();
-    fallbackForm.append('prompt', finalPrompt);
-    fallbackForm.append('width', String(width));
-    fallbackForm.append('height', String(height));
-    fallbackForm.append('seed', String(usedSeed));
-    cfRes = await fetch(
-      `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/@cf/black-forest-labs/flux-2-klein-4b`,
-      { method: 'POST', headers: { Authorization: `Bearer ${apiToken}` }, body: fallbackForm }
-    );
-    if (!cfRes.ok) {
-      const errText = await cfRes.text();
-      throw new Error(`Image server error (${cfRes.status}): ${errText.slice(0, 160)}`);
+  // ২. Vercel Environment Variables থেকে সুরক্ষিত URL ও মডেল নেওয়া হচ্ছে
+  const baseApiUrl = process.env.FREE_IMAGE_API_URL?.trim();
+  if (!baseApiUrl) {
+    throw new Error('Missing FREE_IMAGE_API_URL in Vercel Environment Variables.');
+  }
+
+  let bestModel = process.env.FREE_IMAGE_DEFAULT_MODEL?.trim() || 'flux-realism';
+  let engineLabel = 'FLUX Realism DSLR';
+
+  if (params.realismMode === 'anime') {
+    bestModel = 'flux-anime';
+    engineLabel = 'FLUX Anime Studio';
+  } else if (params.realismMode === '3d') {
+    bestModel = 'flux-3d';
+    engineLabel = 'FLUX 3D Octane';
+  } else if (params.modelChoice === 'flux-1-schnell') {
+    bestModel = 'turbo';
+    engineLabel = 'FLUX Turbo Fast';
+  }
+
+  const encodedPrompt = encodeURIComponent(finalPrompt);
+  const cleanBaseUrl = baseApiUrl.replace(/\/+$/, '');
+  const secureUrl = `${cleanBaseUrl}/${encodedPrompt}?width=${width}&height=${height}&model=${bestModel}&seed=${usedSeed}&nologo=true&enhance=false`;
+
+  let imgRes = await fetch(secureUrl);
+
+  if (!imgRes.ok) {
+    engineLabel = 'FLUX Pro Unlimited';
+    const fallbackUrl = `${cleanBaseUrl}/${encodedPrompt}?width=${width}&height=${height}&model=flux&seed=${usedSeed}&nologo=true&enhance=false`;
+    imgRes = await fetch(fallbackUrl);
+    if (!imgRes.ok) {
+      throw new Error(`Image server busy (${imgRes.status}). Please try again.`);
     }
   }
 
-  const contentType = cfRes.headers.get('content-type') || '';
-  if (contentType.includes('image/')) {
-    const data = Buffer.from(await cfRes.arrayBuffer()).toString('base64');
-    const mime = contentType.split(';')[0];
-    return { image: { mimeType: mime, data, previewUrl: `data:${mime};base64,${data}` }, seed: usedSeed, engine: engineName };
-  }
+  const arrayBuffer = await imgRes.arrayBuffer();
+  const base64Data = Buffer.from(arrayBuffer).toString('base64');
+  const mimeType = imgRes.headers.get('content-type')?.split(';')[0] || 'image/jpeg';
 
-  const json = (await cfRes.json()) as { result?: { image?: string }; image?: string; errors?: Array<{ message?: string }> };
-  const b64 = json.result?.image || json.image;
-  if (!b64) throw new Error(json.errors?.[0]?.message || 'Cloudflare did not return an image.');
-  return { image: { mimeType: 'image/jpeg', data: b64, previewUrl: `data:image/jpeg;base64,${b64}` }, seed: usedSeed, engine: engineName };
+  return {
+    image: {
+      mimeType,
+      data: base64Data,
+      previewUrl: `data:${mimeType};base64,${base64Data}`,
+    },
+    seed: usedSeed,
+    engine: engineLabel,
+  };
 }
 
 async function synthesizeFluxPrompt(
@@ -225,149 +225,24 @@ async function synthesizeFluxPrompt(
   try {
     const refInstruction = hasRefImages
       ? strictLock
-        ? 'Reference images are passed as image 0, image 1, etc. STRICTLY preserve the exact face, identity, colors, pose, and visual structure of the locked reference image(s).'
-        : 'Reference images are passed as image 0, image 1, etc. Reference them naturally by index.'
+        ? 'Strictly preserve the exact facial features, skin tone, hair, expression, and clothing of the person in the attached reference image(s).'
+        : 'Incorporate the person and visual details of the attached reference image(s) naturally.'
       : '';
-    const negNote = negativePrompt?.trim() ? `Avoid: ${negativePrompt.trim()}.` : '';
-    return await generateTextWithFallback(ai, 'gemini-3.5-flash-lite', [
-      { role: 'user', parts: [...parts, { text: `Write ONE concise photorealistic vivid English image generation prompt (under 130 words). ${refInstruction} ${negNote} Output ONLY the prompt text.` }] },
+    const negNote = negativePrompt?.trim() ? `Strictly avoid: ${negativePrompt.trim()}.` : '';
+    return await generateTextWithFallback(ai, 'gemini-2.5-flash', [
+      {
+        role: 'user',
+        parts: [
+          ...parts,
+          {
+            text: `Convert this request into ONE hyper-realistic candid photography prompt (under 110 words) that looks 100% like a real DSLR photo, NOT AI art. Describe natural human skin texture, real lighting, clothing fabric, and realistic environment. ${refInstruction} ${negNote} Output ONLY the English prompt.`,
+          },
+        ],
+      },
     ]);
   } catch {
-    return parts.filter((p) => p.text).map((p) => p.text).join(' ').slice(0, 1000);
+    return parts.filter((p) => p.text).map((p) => p.text).join(' ').slice(0, 800);
   }
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
-  setCors(res);
-  if (req.method === 'OPTIONS') return res.status(200).end();
-  if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
-
-  try {
-    initFirebaseAdmin();
-    const authHeader = req.headers.authorization || '';
-    const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : '';
-    if (!idToken) return res.status(401).json({ error: 'Unauthorized: Missing token.' });
-    await getAuth().verifyIdToken(idToken);
-
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) return res.status(500).json({ error: 'Server missing GEMINI_API_KEY.' });
-
-    const ai = new GoogleGenAI({ apiKey, httpOptions: { apiVersion: 'v1beta' } });
-    const { action, payload } = req.body;
-
-    if (action === 'enhance') {
-      const { prompt } = payload as { prompt: string };
-      const text = await generateTextWithFallback(ai, 'gemini-3.5-flash-lite', [
-        { role: 'user', parts: [{ text: `Rewrite this short idea (can be Bengali or English) into ONE ultra-realistic DSLR photography prompt (under 90 words) with exact lighting, skin/surface detail, camera lens, and atmosphere. Output ONLY the enhanced prompt:\n\n${prompt}` }] },
-      ]);
-      return res.status(200).json({ text: text.trim() });
-    }
-
-    if (action === 'chat') {
-      const { model, contents, systemInstruction, imageModel, aspectRatio, resolutionTier, realismMode, cameraPreset, seed } = payload;
-      const routerRule =
-        `${systemInstruction || ''}\n\nIMPORTANT: If the user asks you to create, generate, draw, make, or render an image/photo/picture/illustration (in Bengali, English, or any language), DO NOT reply with text or say you cannot generate images—instead reply ONLY with:\n[GENERATE_IMAGE]: <detailed photorealistic English image prompt>`;
-
-      const text = await generateTextWithFallback(ai, model, contents, routerRule);
-      if (text.trim().startsWith('[GENERATE_IMAGE]:')) {
-        const imgPrompt = text.replace(/^\[GENERATE_IMAGE\]:\s*/i, '').trim();
-        const fluxOut = await generateWithCloudflare({
-          prompt: imgPrompt,
-          modelChoice: imageModel || 'flux-2-dev',
-          aspectRatio: aspectRatio || '1:1',
-          resolutionTier: resolutionTier || 'FHD',
-          realismMode: realismMode || 'photo',
-          cameraPreset: cameraPreset || 'auto',
-          seed,
-        });
-        return res.status(200).json({
-          text: `${fluxOut.engine} (${resolutionTier || 'FHD'}) • Seed: ${fluxOut.seed}`,
-          images: [fluxOut.image],
-          seed: fluxOut.seed,
-        });
-      }
-      return res.status(200).json({ text });
-    }
-
-    if (action === 'describe') {
-      const { image, guidance } = payload;
-      const text = await generateTextWithFallback(ai, 'gemini-3.5-flash-lite', [
-        { role: 'user', parts: [{ inlineData: { mimeType: image.mimeType, data: image.data } }, { text: guidance }] },
-      ]);
-      return res.status(200).json({ text: text.trim() });
-    }
-
-    if (action === 'chatImage' || action === 'whisk') {
-      const { model, parts, aspectRatio, resolutionTier, realismMode, cameraPreset, seed, strictLock, negativePrompt } = payload as {
-        model: string; parts: Part[]; aspectRatio?: string; resolutionTier?: string; realismMode?: string; cameraPreset?: string; seed?: number; strictLock?: boolean; negativePrompt?: string;
-      };
-
-      const refImages = parts.filter((p) => p.inlineData?.data).map((p) => ({
-        mimeType: p.inlineData!.mimeType || 'image/jpeg',
-        data: p.inlineData!.data!,
-      }));
-
-      // Try real Google Imagen 4 when selected & no ref images (requires Paid Google Billing)
-      if (model.startsWith('imagen-4') && refImages.length === 0) {
-        try {
-          const textOnlyPrompt = parts.filter((p) => p.text).map((p) => p.text).join(' ');
-          const imgRes = await ai.models.generateImages({
-            model,
-            prompt: textOnlyPrompt,
-            config: { numberOfImages: 1, aspectRatio: toImagenAspect(aspectRatio) },
-          });
-          const b64 = imgRes.generatedImages?.[0]?.image?.imageBytes;
-          if (b64) {
-            return res.status(200).json({
-              text: `Google ${model} (${resolutionTier || 'FHD'})`,
-              images: [{ mimeType: 'image/png', data: b64, previewUrl: `data:image/png;base64,${b64}` }],
-              seed,
-            });
-          }
-        } catch {
-          // Fall back seamlessly to FLUX.2 Dev Pro when Free Tier quota is 0
-        }
-      } else if (model.startsWith('gemini-')) {
-        try {
-          const response = await ai.models.generateContent({
-            model,
-            contents: [{ role: 'user', parts }],
-            config: {
-              responseModalities: ['TEXT', 'IMAGE'],
-              imageConfig: { aspectRatio: aspectRatio || '1:1', imageSize: '1K' },
-              seed: typeof seed === 'number' ? Math.floor(seed) : undefined,
-            } as never,
-          });
-          const outParts = response.candidates?.[0]?.content?.parts ?? [];
-          const images = extractImages(outParts);
-          const text = outParts.filter((p) => p.text).map((p) => p.text).join('\n').trim();
-          if (images.length) return res.status(200).json({ text, images, seed });
-        } catch {
-          // Fall back seamlessly
-        }
-      }
-
-      const fluxPrompt = await synthesizeFluxPrompt(ai, parts, refImages.length > 0, Boolean(strictLock), negativePrompt);
-      const fluxOut = await generateWithCloudflare({
-        prompt: fluxPrompt,
-        modelChoice: model,
-        aspectRatio,
-        resolutionTier,
-        realismMode,
-        cameraPreset,
-        seed,
-        refImages,
-      });
-
-      return res.status(200).json({
-        text: `${fluxOut.engine} (${resolutionTier || 'FHD'}) • Seed: ${fluxOut.seed}`,
-        images: [fluxOut.image],
-        seed: fluxOut.seed,
-      });
-    }
-
-    return res.status(400).json({ error: 'Unknown action.' });
-  } catch (err: unknown) {
-    return res.status(500).json({ error: err instanceof Error ? err.message : 'Server error' });
-  }
-  }
