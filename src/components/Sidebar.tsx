@@ -2,16 +2,16 @@ import React, { useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   Plus, MessageSquare, Layers, Settings, LogOut, Trash2, Sun, Moon,
-  X, Pin, Sparkles, Cloud, Search, Image as ImageIcon,
+  X, Pin, Sparkles, Cloud, Search, Image as ImageIcon, Film, LogIn,
 } from 'lucide-react';
 import { AppMode, ChatSession, CustomGem } from '../types';
-import { GeminiSparkle } from './GeminiSparkle';
+import { TriFlowLogo } from './TriFlowLogo';
 
 interface SidebarProps {
   isOpen: boolean;
   isDesktopView: boolean;
   onCloseMobile: () => void;
-  user: User;
+  user: User | null;
   mode: AppMode;
   onSelectMode: (mode: AppMode) => void;
   sessions: ChatSession[];
@@ -24,6 +24,7 @@ interface SidebarProps {
   activeGemId: string;
   onSelectGem: (gemId: string) => void;
   onOpenSettings: () => void;
+  onSignIn: () => void;
   onSignOut: () => void;
   darkMode: boolean;
   onToggleDarkMode: () => void;
@@ -34,7 +35,7 @@ export function Sidebar({
   isOpen, isDesktopView, onCloseMobile, user, mode, onSelectMode,
   sessions, activeSessionId, onSelectSession, onNewChat, onDeleteSession,
   onTogglePinSession, allGems, activeGemId, onSelectGem, onOpenSettings,
-  onSignOut, darkMode, onToggleDarkMode, galleryCount,
+  onSignIn, onSignOut, darkMode, onToggleDarkMode, galleryCount,
 }: SidebarProps) {
   const [searchTerm, setSearchTerm] = useState('');
 
@@ -60,9 +61,9 @@ export function Sidebar({
       >
         <div className="px-4 py-3 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <GeminiSparkle className="w-6 h-6" />
-            <span className="font-display font-semibold text-lg tracking-tight">Gemini</span>
-            <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-500/15 text-[#8AB4F8] font-medium">Ultra</span>
+            <TriFlowLogo className="w-7 h-7" />
+            <span className="font-display font-semibold text-lg tracking-tight">TriFlow AI</span>
+            <span className="text-[10px] px-2 py-0.5 rounded-full bg-teal-500/15 text-teal-300 font-medium">3-in-1</span>
           </div>
           {!isDesktopView && (
             <button onClick={onCloseMobile} className="lg:hidden p-1.5 rounded-full hover:bg-black/10 dark:hover:bg-white/10">
@@ -81,30 +82,38 @@ export function Sidebar({
             <Plus className="w-4 h-4 text-[#8AB4F8]" /> New chat
           </button>
 
-          <div className={`p-1 rounded-2xl grid grid-cols-3 gap-1 ${darkMode ? 'bg-[#131314]' : 'bg-zinc-200/70'}`}>
+          <div className={`p-1 rounded-2xl grid grid-cols-4 gap-1 ${darkMode ? 'bg-[#131314]' : 'bg-zinc-200/70'}`}>
             <button
               onClick={() => { onSelectMode('chat'); if (!isDesktopView) onCloseMobile(); }}
-              className={`flex items-center justify-center gap-1 py-2 rounded-xl text-[11px] font-medium transition ${
+              className={`flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[10px] font-medium transition ${
                 mode === 'chat' ? (darkMode ? 'bg-[#282A2C] text-white shadow' : 'bg-white text-zinc-900 shadow-sm') : 'text-zinc-500'
               }`}
             >
-              <MessageSquare className="w-3 h-3" /> Chat
+              <MessageSquare className="w-3.5 h-3.5" /> Gemini
             </button>
             <button
               onClick={() => { onSelectMode('whisk'); if (!isDesktopView) onCloseMobile(); }}
-              className={`flex items-center justify-center gap-1 py-2 rounded-xl text-[11px] font-medium transition ${
-                mode === 'whisk' ? 'gemini-sparkle-bg text-white shadow' : 'text-zinc-500'
+              className={`flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[10px] font-medium transition ${
+                mode === 'whisk' ? 'bg-purple-500/25 text-purple-200 shadow' : 'text-zinc-500'
               }`}
             >
-              <Layers className="w-3 h-3" /> Whisk
+              <Layers className="w-3.5 h-3.5" /> Whisk
+            </button>
+            <button
+              onClick={() => { onSelectMode('flow'); if (!isDesktopView) onCloseMobile(); }}
+              className={`flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[10px] font-medium transition ${
+                mode === 'flow' ? 'bg-teal-500/25 text-teal-200 shadow' : 'text-zinc-500'
+              }`}
+            >
+              <Film className="w-3.5 h-3.5" /> Flow
             </button>
             <button
               onClick={() => { onSelectMode('gallery'); if (!isDesktopView) onCloseMobile(); }}
-              className={`flex items-center justify-center gap-1 py-2 rounded-xl text-[11px] font-medium transition ${
+              className={`flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[10px] font-medium transition ${
                 mode === 'gallery' ? 'bg-emerald-500/20 text-emerald-300' : 'text-zinc-500'
               }`}
             >
-              <ImageIcon className="w-3 h-3" /> {galleryCount > 0 ? galleryCount : 'Pics'}
+              <ImageIcon className="w-3.5 h-3.5" /> {galleryCount > 0 ? galleryCount : 'Saved'}
             </button>
           </div>
         </div>
@@ -168,35 +177,44 @@ export function Sidebar({
         <div className={`p-3 border-t space-y-2 ${darkMode ? 'border-[#333537]' : 'border-zinc-200'}`}>
           <div className="flex items-center gap-2">
             <button onClick={() => { onOpenSettings(); if (!isDesktopView) onCloseMobile(); }} className={`flex-1 flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-medium transition ${darkMode ? 'hover:bg-[#282A2C]' : 'hover:bg-zinc-200/80'}`}>
-              <Settings className="w-4 h-4" /> Settings &amp; Backup
+              <Settings className="w-4 h-4" /> Settings &amp; Keys
             </button>
             <button onClick={onToggleDarkMode} className={`p-2 rounded-xl transition ${darkMode ? 'hover:bg-[#282A2C]' : 'hover:bg-zinc-200/80'}`}>
               {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
           </div>
 
-          <div className={`flex items-center gap-2.5 p-2 rounded-2xl ${darkMode ? 'bg-[#131314]' : 'bg-white'}`}>
-            {user.photoURL ? (
-              <img src={user.photoURL} alt={user.displayName || 'User'} className="w-8 h-8 rounded-full object-cover" referrerPolicy="no-referrer" />
-            ) : (
-              <div className="w-8 h-8 rounded-full gemini-sparkle-bg flex items-center justify-center text-white text-xs font-bold">
-                {(user.displayName || user.email || 'U')[0].toUpperCase()}
+          {user ? (
+            <div className={`flex items-center gap-2.5 p-2 rounded-2xl ${darkMode ? 'bg-[#131314]' : 'bg-white'}`}>
+              {user.photoURL ? (
+                <img src={user.photoURL} alt={user.displayName || 'User'} className="w-8 h-8 rounded-full object-cover" referrerPolicy="no-referrer" />
+              ) : (
+                <div className="w-8 h-8 rounded-full gemini-sparkle-bg flex items-center justify-center text-white text-xs font-bold">
+                  {(user.displayName || user.email || 'U')[0].toUpperCase()}
+                </div>
+              )}
+              <div className="min-w-0 flex-1">
+                <div className="text-xs font-medium truncate flex items-center gap-1">
+                  {user.displayName || 'Google User'} <Cloud className="w-3 h-3 text-emerald-400 shrink-0" />
+                </div>
+                <div className="text-[10px] text-zinc-500 truncate">{user.email}</div>
               </div>
-            )}
-            <div className="min-w-0 flex-1">
-              <div className="text-xs font-medium truncate flex items-center gap-1">
-                {user.displayName || 'Google User'} <Cloud className="w-3 h-3 text-emerald-400 shrink-0" />
-              </div>
-              <div className="text-[10px] text-zinc-500 truncate">{user.email}</div>
+              <button onClick={onSignOut} title="Sign out" className="p-1.5 rounded-lg text-zinc-400 hover:text-red-400 hover:bg-red-500/10"><LogOut className="w-4 h-4" /></button>
             </div>
-            <button onClick={onSignOut} title="Sign out" className="p-1.5 rounded-lg text-zinc-400 hover:text-red-400 hover:bg-red-500/10"><LogOut className="w-4 h-4" /></button>
-          </div>
+          ) : (
+            <button
+              onClick={onSignIn}
+              className="w-full py-2 px-3 rounded-xl bg-white text-zinc-900 text-xs font-semibold flex items-center justify-center gap-2 hover:bg-zinc-200 transition"
+            >
+              <LogIn className="w-3.5 h-3.5" /> Sign in with Google (Cloud Sync)
+            </button>
+          )}
 
           <div className="text-center text-[10px] tracking-wider uppercase text-zinc-500 pt-0.5">
-            Created by <span className="font-semibold text-[#8AB4F8]">NAHIM</span>
+            TriFlow AI • Created by <span className="font-semibold text-[#8AB4F8]">NAHIM</span>
           </div>
         </div>
       </aside>
     </>
   );
-        }
+  }
