@@ -3,7 +3,7 @@ import {
   Clapperboard, Download, Film, ImagePlus, Loader2, Play, Sparkles, Trash2, Video, X,
 } from 'lucide-react';
 import {
-  FlowCameraMotion, FlowGeneration, FlowModeType, ImageAttachment,
+  FlowCameraMotion, FlowGeneration, FlowModeType, ImageAttachment, UsageUpdate,
 } from '../types';
 import {
   enhancePromptWithGemini, FLOW_MODELS, pollFlowVideoStatus, startFlowVideo,
@@ -16,6 +16,7 @@ interface FlowStudioProps {
   history: FlowGeneration[];
   onSaveGeneration: (gen: FlowGeneration) => void;
   onDeleteGeneration: (id: string) => void;
+  onUsageUpdate?: (usage?: UsageUpdate) => void;
   incomingImage: ImageAttachment | null;
   onClearIncomingImage: () => void;
   darkMode: boolean;
@@ -32,7 +33,7 @@ const CAMERA_MOTIONS: Array<{ value: FlowCameraMotion; label: string }> = [
 ];
 
 export function FlowStudio({
-  apiKey, history, onSaveGeneration, onDeleteGeneration,
+  apiKey, history, onSaveGeneration, onDeleteGeneration, onUsageUpdate,
   incomingImage, onClearIncomingImage, darkMode,
 }: FlowStudioProps) {
   const [flowMode, setFlowMode] = useState<FlowModeType>('text-to-video');
@@ -96,6 +97,8 @@ export function FlowStudio({
         previousInteractionId: prevInteractionId,
       });
 
+      onUsageUpdate?.(startRes.usage);
+
       let finalVideoUrl = '';
       let finalMime = 'video/mp4';
       const finalInteractionId = startRes.interactionId;
@@ -140,6 +143,7 @@ export function FlowStudio({
         resolution,
         cameraMotion,
         engineUsed: startRes.engineUsed,
+        usageLabel: startRes.usage?.costLabel,
         interactionId: finalInteractionId,
         createdAt: Date.now(),
       };
@@ -294,7 +298,14 @@ export function FlowStudio({
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="space-y-1">
-                    <div className="text-xs text-teal-300 font-medium">{activeGen.engineUsed} • {activeGen.aspectRatio} • {activeGen.durationSec}s</div>
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-teal-300 font-medium">
+                      <span>{activeGen.engineUsed} • {activeGen.aspectRatio} • {activeGen.durationSec}s</span>
+                      {activeGen.usageLabel && (
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[10px]">
+                          {activeGen.usageLabel}
+                        </span>
+                      )}
+                    </div>
                     <p className="text-sm text-zinc-200">{activeGen.prompt}</p>
                   </div>
                   <button onClick={() => handleDownloadVideo(activeGen)} className="px-4 py-2 rounded-full bg-white text-zinc-950 text-xs font-semibold flex items-center gap-1.5">
@@ -350,4 +361,4 @@ export function FlowStudio({
       )}
     </div>
   );
-                                                  }
+      }
