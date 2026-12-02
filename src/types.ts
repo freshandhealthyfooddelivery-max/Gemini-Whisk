@@ -8,6 +8,38 @@ export type GemId = string;
 export type FlowModeType = 'text-to-video' | 'frames-to-video' | 'ingredients';
 export type FlowCameraMotion = 'auto' | 'dolly-in' | 'pan-left' | 'pan-right' | 'orbit' | 'handheld' | 'static';
 
+export interface UsageUpdate {
+  provider: 'gemini' | 'cloudflare' | 'pollinations' | 'groq' | 'openrouter';
+  model: string;
+  costLabel: string;
+  cfNeuronsSpent?: number;
+  geminiTokensSpent?: number;
+  pollinationsBalance?: number | null;
+  pollinationsDelta?: number | null;
+  groqRemainingReq?: number | null;
+  groqRemainingTokens?: number | null;
+  openrouterRemainingReq?: number | null;
+  openrouterLimitReq?: number | null;
+}
+
+export interface UsageLedger {
+  cfUtcDate: string;
+  cfUsedNeurons: number;
+  cfDailyLimit: number;
+  cfLastDelta: number | null;
+  pollinationsBalance: number | null;
+  pollinationsLastDelta: number | null;
+  geminiUtcDate: string;
+  geminiUsedTokens: number;
+  geminiRequests: number;
+  geminiLastTokens: number | null;
+  groqRemainingReq: number | null;
+  groqRemainingTokens: number | null;
+  openrouterRemainingReq: number | null;
+  openrouterLimitReq: number | null;
+  lastEventLabel: string | null;
+}
+
 export interface CustomGem {
   id: string;
   name: string;
@@ -36,6 +68,7 @@ export interface ChatMessage {
   timestamp: number;
   isError?: boolean;
   modelUsed?: string;
+  usageLabel?: string;
   seedUsed?: number;
   resolutionTier?: ResolutionTier;
   aspectRatio?: AspectRatio;
@@ -67,6 +100,7 @@ export interface WhiskGeneration {
   aspectRatio: AspectRatio;
   resolutionTier?: ResolutionTier;
   model: string;
+  usageLabel?: string;
   seed?: number;
   createdAt: number;
 }
@@ -82,6 +116,7 @@ export interface FlowGeneration {
   resolution: '720p' | '1080p';
   cameraMotion: FlowCameraMotion;
   engineUsed: string;
+  usageLabel?: string;
   interactionId?: string;
   createdAt: number;
 }
