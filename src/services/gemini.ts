@@ -20,18 +20,32 @@ export const CHAT_MODELS = [
 ] as const;
 
 export const IMAGE_MODELS = [
-  { id: 'auto', label: '✨ Auto (Smart Fallback • Best Realism)' },
-  { id: 'gemini-nano-banana-2.1', label: 'Google Nano Banana 2.1 (Ultra-Real)' },
-  { id: 'gemini-3-pro-image', label: 'Google Nano Banana Pro (14-Ref Studio)' },
-  { id: 'gemini-3.1-flash-image', label: 'Google Nano Banana 2 (Fast 4K)' },
-  { id: '@cf/black-forest-labs/flux-2-dev', label: 'Cloudflare FLUX.2 Dev (Multi-Ref)' },
-  { id: '@cf/black-forest-labs/flux-2-klein-9b', label: 'Cloudflare FLUX.2 Klein 9B' },
-  { id: '@cf/leonardo/lucid-origin', label: 'Cloudflare Leonardo Lucid Origin' },
-  { id: 'imagen-4.0-generate-001', label: 'Google Imagen 4 (Text-to-Image)' },
+  { id: 'auto', label: '✨ Auto (Smart Fallback • CF + Pollinations)' },
+
+  // --- Cloudflare Workers AI (Low → Ultra) ---
+  { id: '@cf/black-forest-labs/flux-1-schnell', label: 'CF • Low/Fast: FLUX.1 Schnell (~170/day)' },
+  { id: '@cf/bytedance/stable-diffusion-xl-lightning', label: 'CF • Low/Fast: SDXL Lightning (Draft)' },
+  { id: '@cf/black-forest-labs/flux-2-klein-4b', label: 'CF • Medium: FLUX.2 Klein 4B (Fast + Ref)' },
+  { id: '@cf/leonardo/phoenix-1.0', label: 'CF • Medium: Leonardo Phoenix 1.0' },
+  { id: '@cf/black-forest-labs/flux-2-klein-9b', label: 'CF • High: FLUX.2 Klein 9B (Realism + Ref)' },
+  { id: '@cf/leonardo/lucid-origin', label: 'CF • High: Leonardo Lucid Origin' },
+  { id: '@cf/black-forest-labs/flux-2-dev', label: 'CF • Ultra: FLUX.2 Dev Pro (Max Realism + Ref)' },
+
+  // --- Pollinations.ai (Low → Ultra) ---
+  { id: 'pollinations:flux', label: 'Pollinations • Fast: FLUX Schnell' },
+  { id: 'pollinations:zimage', label: 'Pollinations • Medium: Z-Image Turbo' },
+  { id: 'pollinations:seedream', label: 'Pollinations • High: Seedream Photo' },
+  { id: 'pollinations:gptimage', label: 'Pollinations • High: GPT Image' },
+  { id: 'pollinations:nanobanana', label: 'Pollinations • Ultra: Nano Banana' },
+
+  // --- Google Native (Billing Tier) ---
+  { id: 'gemini-nano-banana-2.1', label: 'Google • Ultra: Nano Banana 2.1 (Billing)' },
+  { id: 'gemini-3-pro-image', label: 'Google • Ultra: Nano Banana Pro (Billing)' },
+  { id: 'imagen-4.0-generate-001', label: 'Google • Ultra: Imagen 4 (Billing)' },
 ] as const;
 
 export const FLOW_MODELS = [
-  { id: 'auto', label: '✨ Auto (Omni 1.2 → Flow Motion)' },
+  { id: 'auto', label: '✨ Auto (Omni / Pollinations → Flow Motion)' },
   { id: 'gemini-omni-1.2-flash', label: 'Google Gemini Omni 1.2 Flash (Audio + Video)' },
   { id: 'flow-storyboard', label: 'Flow Motion Storyboard (Free Unlimited)' },
 ] as const;
@@ -408,4 +422,4 @@ export async function pollFlowVideoStatus(apiKey: string, interactionId: string)
   interactionId: string;
 }> {
   return callSecureBackend('flowStatus', { interactionId }, undefined, apiKey);
-                                }
+}
