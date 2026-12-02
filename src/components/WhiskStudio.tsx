@@ -4,7 +4,7 @@ import {
   User as UserIcon, Mountain, Palette, Loader2, Lock, Unlock, Trash2, ZoomIn, Film,
 } from 'lucide-react';
 import {
-  AspectRatio, ImageAttachment, RealismStyle, ResolutionTier,
+  AspectRatio, ImageAttachment, RealismStyle, ResolutionTier, UsageUpdate,
   WhiskCardItem, WhiskCategory, WhiskGeneration,
 } from '../types';
 import {
@@ -33,6 +33,7 @@ interface WhiskStudioProps {
   history: WhiskGeneration[];
   onSaveGeneration: (gen: WhiskGeneration) => void;
   onDeleteGeneration: (id: string) => void;
+  onUsageUpdate?: (usage?: UsageUpdate) => void;
   incomingImage: ImageAttachment | null;
   onClearIncomingImage: () => void;
   onSendToFlow?: (image: ImageAttachment) => void;
@@ -73,7 +74,7 @@ const CATEGORY_META: Record<WhiskCategory, { title: string; subtitle: string; ba
 export function WhiskStudio({
   apiKey, imageModel, resolutionTier, aspectRatio, realismMode, cameraPreset, seedInput, lockSeed,
   onChangeImageModel, onChangeResolution, onChangeAspectRatio, onChangeRealismMode, onChangeCameraPreset,
-  onChangeSeedInput, onChangeLockSeed, history, onSaveGeneration, onDeleteGeneration,
+  onChangeSeedInput, onChangeLockSeed, history, onSaveGeneration, onDeleteGeneration, onUsageUpdate,
   incomingImage, onClearIncomingImage, onSendToFlow, onOpenLightbox, darkMode, isDesktopView = false,
 }: WhiskStudioProps) {
   const [cards, setCards] = useState<WhiskCardItem[]>([]);
@@ -177,6 +178,8 @@ export function WhiskStudio({
         )
       );
 
+      results.forEach((r) => onUsageUpdate?.(r.usage));
+
       const newGens: WhiskGeneration[] = results.map((r) => ({
         id: crypto.randomUUID(),
         image: r.images[0],
@@ -185,6 +188,7 @@ export function WhiskStudio({
         aspectRatio,
         resolutionTier,
         model: r.modelUsed || imageModel,
+        usageLabel: r.usage?.costLabel,
         seed: r.seed,
         createdAt: Date.now(),
       }));
@@ -213,6 +217,7 @@ export function WhiskStudio({
         seed: lockSeed && selectedGen.seed ? selectedGen.seed : undefined,
         refineSourceImage: selectedGen.image, refineInstruction: refineText.trim(),
       });
+      onUsageUpdate?.(result.usage);
       const gen: WhiskGeneration = {
         id: crypto.randomUUID(),
         image: result.images[0],
@@ -221,6 +226,7 @@ export function WhiskStudio({
         aspectRatio: selectedGen.aspectRatio,
         resolutionTier: selectedGen.resolutionTier || resolutionTier,
         model: result.modelUsed || imageModel,
+        usageLabel: result.usage?.costLabel,
         seed: result.seed,
         createdAt: Date.now(),
       };
@@ -354,7 +360,7 @@ export function WhiskStudio({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <select value={imageModel} onChange={(e) => onChangeImageModel(e.target.value)} className={`px-3 py-2 rounded-full text-xs font-medium border outline-none max-w-[220px] ${darkMode ? 'bg-[#131314] border-[#8AB4F8]/40 text-[#8AB4F8]' : 'bg-zinc-100 border-zinc-300'}`}>
+          <select value={imageModel} onChange={(e) => onChangeImageModel(e.target.value)} className={`px-3 py-2 rounded-full text-xs font-medium border outline-none max-w-[250px] ${darkMode ? 'bg-[#131314] border-[#8AB4F8]/40 text-[#8AB4F8]' : 'bg-zinc-100 border-zinc-300'}`}>
             {IMAGE_MODELS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
           </select>
 
@@ -426,8 +432,13 @@ export function WhiskStudio({
                   </div>
                   <div className={`${isDesktopView ? 'col-span-5' : 'lg:col-span-5'} space-y-4`}>
                     <div>
-                      <div className="flex items-center justify-between mb-1">
-                        <span className="text-xs uppercase tracking-wider text-zinc-500 font-semibold">{selectedGen.model} • {selectedGen.resolutionTier || resolutionTier}</span>
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1">
+                        <span className="text-xs uppercase tracking-wider text-zinc-400 font-semibold">{selectedGen.model} • {selectedGen.resolutionTier || resolutionTier}</span>
+                        {selectedGen.usageLabel && (
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[10px]">
+                            {selectedGen.usageLabel}
+                          </span>
+                        )}
                         {selectedGen.seed !== undefined && (
                           <button onClick={() => { onChangeSeedInput(String(selectedGen.seed)); onChangeLockSeed(true); }} className="px-2.5 py-0.5 rounded-full bg-blue-500/15 text-[#8AB4F8] text-[11px] flex items-center gap-1">
                             <Lock className="w-3 h-3" /> Seed: {selectedGen.seed}
