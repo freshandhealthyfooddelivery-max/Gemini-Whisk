@@ -2,29 +2,29 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { User } from 'firebase/auth';
 import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
-import { Menu, KeyRound, Smartphone, Monitor, Download, Layers, ZoomIn } from 'lucide-react';
-import { signOutUser, subscribeToAuth } from './lib/firebase';
+import { Menu, Smartphone, Monitor, Download, Layers, ZoomIn, Film } from 'lucide-react';
+import { signInWithGoogle, signOutUser, subscribeToAuth } from './lib/firebase';
 import {
   deleteChatSessionFromCloud, deleteWhiskGenerationFromCloud,
   loadChatSessionsFromCloud, loadWhiskFromCloud,
   syncChatSessionToCloud, syncWhiskGenerationToCloud,
 } from './lib/backup';
-import { BUILTIN_GEMS, isBackendConfigured } from './services/gemini';
+import { BUILTIN_GEMS } from './services/gemini';
 import { downloadImage } from './utils/image';
 import {
-  AppMode, AspectRatio, ChatMessage, ChatSession, CustomGem,
+  AppMode, AspectRatio, ChatMessage, ChatSession, CustomGem, FlowGeneration,
   ImageAttachment, RealismStyle, ResolutionTier, WhiskGeneration,
 } from './types';
-import { AuthScreen } from './components/AuthScreen';
 import { Sidebar } from './components/Sidebar';
 import { ChatView } from './components/ChatView';
 import { WhiskStudio } from './components/WhiskStudio';
+import { FlowStudio } from './components/FlowStudio';
 import { SettingsModal } from './components/SettingsModal';
 import { ImageLightbox, LightboxItem } from './components/ImageLightbox';
+import { TriFlowLogo } from './components/TriFlowLogo';
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
-  const [authLoading, setAuthLoading] = useState(true);
   const [mode, setMode] = useState<AppMode>('chat');
   const [activeGemId, setActiveGemId] = useState<string>('default');
   const [customGems, setCustomGems] = useState<CustomGem[]>(() => {
@@ -42,11 +42,11 @@ export default function App() {
   const [lightboxItem, setLightboxItem] = useState<LightboxItem | null>(null);
 
   const [apiKey, setApiKey] = useState(() => localStorage.getItem('gemini_api_key') || import.meta.env.VITE_GEMINI_API_KEY || '');
-  const [chatModel, setChatModel] = useState('gemini-3.5-flash-lite');
-  const [imageModel, setImageModel] = useState('flux-2-dev');
+  const [chatModel, setChatModel] = useState('auto');
+  const [imageModel, setImageModel] = useState('auto');
   const [resolutionTier, setResolutionTier] = useState<ResolutionTier>('FHD');
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>('1:1');
-  const [realismMode, setRealismMode] = useState<RealismStyle>('photo');
+  const [realismMode, setRealismMode] = useState<RealismStyle>('candid');
   const [cameraPreset, setCameraPreset] = useState('auto');
   const [seedInput, setSeedInput] = useState('');
   const [lockSeed, setLockSeed] = useState(false);
@@ -54,8 +54,11 @@ export default function App() {
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [whiskHistory, setWhiskHistory] = useState<WhiskGeneration[]>([]);
+  const [flowHistory, setFlowHistory] = useState<FlowGeneration[]>([]);
   const [incomingWhiskImage, setIncomingWhiskImage] = useState<ImageAttachment | null>(null);
+  const [incomingFlowImage, setIncomingFlowImage] = useState<ImageAttachment | null>(null);
 
+  const storageUid = user?.uid || 'guest';
   const allGems = useMemo(() => [...BUILTIN_GEMS, ...customGems], [customGems]);
   const activeGem = allGems.find((g) => g.id === activeGemId) || BUILTIN_GEMS[0];
 
@@ -71,7 +74,6 @@ export default function App() {
   useEffect(() => {
     const unsub = subscribeToAuth((firebaseUser) => {
       setUser(firebaseUser);
-      setAuthLoading(false);
     });
     return () => unsub();
   }, []);
@@ -89,22 +91,26 @@ export default function App() {
   }, [lightboxItem, mode, settingsOpen, sidebarOpen, isDesktopView]);
 
   useEffect(() => {
-    if (!user) { setSessions([]); setWhiskHistory([]); setActiveSessionId(null); return; }
     let localChats: ChatSession[] = [];
     let localWhisk: WhiskGeneration[] = [];
     try {
-      const savedChats = localStorage.getItem(`gemini_chats_${user.uid}`);
+      const savedChats = localStorage.getItem(`gemini_chats_${storageUid}`);
       if (savedChats) localChats = JSON.parse(savedChats);
-      const savedWhisk = localStorage.getItem(`gemini_whisk_${user.uid}`);
+      const savedWhisk = localStorage.getItem(`gemini_whisk_${storageUid}`);
       if (savedWhisk) localWhisk = JSON.parse(savedWhisk);
     } catch { /* ignore */ }
 
     setSessions(localChats);
-    if (localChats.length > 0) setActiveSessionId(localChats[0].id);
+    setActiveSessionId(localChats[0]?.id ?? null);
     setWhiskHistory(localWhisk);
 
+    if (!user) return;
+
     (async () => {
-      const [cloudChats, cloudWhisk] = await Promise.all([loadChatSessionsFromCloud(user.uid), loadWhiskFromCloud(user.uid)]);
+      const [cloudChats, cloudWhisk] = await Promise.all([
+        loadChatSessionsFromCloud(user.uid),
+        loadWhiskFromCloud(user.uid),
+      ]);
       if (cloudChats && cloudChats.length > 0) {
         const mergedMap = new Map<string, ChatSession>();
         [...localChats, ...cloudChats].forEach((c) => {
@@ -123,7 +129,7 @@ export default function App() {
         try { localStorage.setItem(`gemini_whisk_${user.uid}`, JSON.stringify(mergedW)); } catch { /* ignore */ }
       }
     })();
-  }, [user]);
+  }, [user, storageUid]);
 
   useEffect(() => {
     if (darkMode) document.documentElement.classList.add('dark');
@@ -150,10 +156,8 @@ export default function App() {
 
   const persistSessions = (next: ChatSession[], changedSession?: ChatSession) => {
     setSessions(next);
-    if (user) {
-      try { localStorage.setItem(`gemini_chats_${user.uid}`, JSON.stringify(next)); } catch { /* ignore */ }
-      if (changedSession) syncChatSessionToCloud(user.uid, changedSession);
-    }
+    try { localStorage.setItem(`gemini_chats_${storageUid}`, JSON.stringify(next)); } catch { /* ignore */ }
+    if (user && changedSession) syncChatSessionToCloud(user.uid, changedSession);
   };
 
   const handleSaveApiKey = (nextKey: string) => {
@@ -215,24 +219,26 @@ export default function App() {
   const handleSaveWhiskGeneration = (gen: WhiskGeneration) => {
     const next = [gen, ...whiskHistory].slice(0, 30);
     setWhiskHistory(next);
-    if (user) {
-      try { localStorage.setItem(`gemini_whisk_${user.uid}`, JSON.stringify(next)); } catch { /* ignore */ }
-      syncWhiskGenerationToCloud(user.uid, gen);
-    }
+    try { localStorage.setItem(`gemini_whisk_${storageUid}`, JSON.stringify(next)); } catch { /* ignore */ }
+    if (user) syncWhiskGenerationToCloud(user.uid, gen);
   };
 
   const handleDeleteWhiskGeneration = (id: string) => {
     const next = whiskHistory.filter((w) => w.id !== id);
     setWhiskHistory(next);
-    if (user) {
-      try { localStorage.setItem(`gemini_whisk_${user.uid}`, JSON.stringify(next)); } catch { /* ignore */ }
-      deleteWhiskGenerationFromCloud(user.uid, id);
-    }
+    try { localStorage.setItem(`gemini_whisk_${storageUid}`, JSON.stringify(next)); } catch { /* ignore */ }
+    if (user) deleteWhiskGenerationFromCloud(user.uid, id);
   };
 
   const handleCloudSyncNow = async () => {
-    if (!user) return;
-    await Promise.all([...sessions.map((s) => syncChatSessionToCloud(user.uid, s)), ...whiskHistory.map((w) => syncWhiskGenerationToCloud(user.uid, w))]);
+    if (!user) {
+      await signInWithGoogle();
+      return;
+    }
+    await Promise.all([
+      ...sessions.map((s) => syncChatSessionToCloud(user.uid, s)),
+      ...whiskHistory.map((w) => syncWhiskGenerationToCloud(user.uid, w)),
+    ]);
   };
 
   const handleExportBackup = () => {
@@ -240,7 +246,7 @@ export default function App() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `gemini-whisk-backup-${Date.now()}.json`;
+    a.download = `triflow-backup-${Date.now()}.json`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -249,20 +255,17 @@ export default function App() {
     const parsed = JSON.parse(await file.text()) as { sessions?: ChatSession[]; whiskHistory?: WhiskGeneration[]; customGems?: CustomGem[] };
     if (parsed.sessions) {
       setSessions(parsed.sessions);
-      if (user) localStorage.setItem(`gemini_chats_${user.uid}`, JSON.stringify(parsed.sessions));
+      localStorage.setItem(`gemini_chats_${storageUid}`, JSON.stringify(parsed.sessions));
     }
     if (parsed.whiskHistory) {
       setWhiskHistory(parsed.whiskHistory);
-      if (user) localStorage.setItem(`gemini_whisk_${user.uid}`, JSON.stringify(parsed.whiskHistory));
+      localStorage.setItem(`gemini_whisk_${storageUid}`, JSON.stringify(parsed.whiskHistory));
     }
     if (parsed.customGems) {
       setCustomGems(parsed.customGems);
       localStorage.setItem('gemini_custom_gems', JSON.stringify(parsed.customGems));
     }
   };
-
-  if (authLoading) return <div className="min-h-screen bg-[#131314] flex items-center justify-center text-zinc-400 text-sm">Loading Gemini &amp; Whisk...</div>;
-  if (!user) return <AuthScreen />;
 
   const activeSession = sessions.find((s) => s.id === activeSessionId) ?? null;
 
@@ -277,16 +280,19 @@ export default function App() {
         onSelectSession={(id) => { setActiveSessionId(id); const found = sessions.find((s) => s.id === id); if (found?.gemId) setActiveGemId(found.gemId); }}
         onNewChat={handleNewChat} onDeleteSession={handleDeleteSession} onTogglePinSession={handleTogglePinSession}
         allGems={allGems} activeGemId={activeGemId} onSelectGem={setActiveGemId}
-        onOpenSettings={() => setSettingsOpen(true)} onSignOut={signOutUser}
-        darkMode={darkMode} onToggleDarkMode={() => setDarkMode((d) => !d)} galleryCount={galleryItems.length}
+        onOpenSettings={() => setSettingsOpen(true)}
+        onSignIn={() => { signInWithGoogle().catch(() => {}); }}
+        onSignOut={signOutUser}
+        darkMode={darkMode} onToggleDarkMode={() => setDarkMode((d) => !d)} galleryCount={galleryItems.length + flowHistory.length}
       />
 
       <main className="flex-1 flex flex-col min-w-0">
-        <header className={`safe-top min-h-[64px] px-4 pb-2 flex items-center justify-between border-b shrink-0 ${darkMode ? 'border-[#333537]/60' : 'border-zinc-200'}`}>
-          <div className="flex items-center gap-3">
+        <header className={`safe-top min-h-[60px] px-4 pb-2 flex items-center justify-between border-b shrink-0 ${darkMode ? 'border-[#333537]/60' : 'border-zinc-200'}`}>
+          <div className="flex items-center gap-2.5">
             <button onClick={() => setSidebarOpen((o) => !o)} className="p-2 rounded-full hover:bg-black/10 dark:hover:bg-white/10 transition"><Menu className="w-5 h-5" /></button>
+            <TriFlowLogo className="w-7 h-7" />
             <span className="font-display font-medium text-base">
-              {mode === 'whisk' ? 'Whisk Studio' : mode === 'gallery' ? 'Gallery' : 'Gemini'}
+              {mode === 'whisk' ? 'TriFlow • Whisk' : mode === 'flow' ? 'TriFlow • Flow' : mode === 'gallery' ? 'TriFlow • Gallery' : 'TriFlow AI'}
             </span>
           </div>
 
@@ -294,11 +300,6 @@ export default function App() {
             <button onClick={toggleViewMode} className={`px-3 py-1.5 rounded-full text-xs font-medium border flex items-center gap-1.5 transition ${isDesktopView ? 'bg-[#8AB4F8]/20 text-[#8AB4F8] border-[#8AB4F8]/50' : darkMode ? 'border-[#333537] text-zinc-300' : 'border-zinc-300 text-zinc-700'}`}>
               {isDesktopView ? <><Monitor className="w-3.5 h-3.5" /> Desktop</> : <><Smartphone className="w-3.5 h-3.5" /> Mobile</>}
             </button>
-            {!isBackendConfigured && !apiKey && (
-              <button onClick={() => setSettingsOpen(true)} className="px-3.5 py-1.5 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-300 text-xs font-medium flex items-center gap-1.5">
-                <KeyRound className="w-3.5 h-3.5" /> Add Key
-              </button>
-            )}
           </div>
         </header>
 
@@ -313,7 +314,10 @@ export default function App() {
             onChangeSeedInput={setSeedInput} onChangeLockSeed={setLockSeed}
             session={activeSession} activeGem={activeGem} onUpdateMessages={handleUpdateMessages}
             onOpenWhiskWithImage={(img) => { setIncomingWhiskImage(img); setMode('whisk'); }}
-            onOpenLightbox={setLightboxItem} onSwitchToWhisk={() => setMode('whisk')}
+            onOpenFlowWithImage={(img) => { setIncomingFlowImage(img); setMode('flow'); }}
+            onOpenLightbox={setLightboxItem}
+            onSwitchToWhisk={() => setMode('whisk')}
+            onSwitchToFlow={() => setMode('flow')}
             darkMode={darkMode} isDesktopView={isDesktopView}
           />
         )}
@@ -328,15 +332,43 @@ export default function App() {
             onChangeCameraPreset={setCameraPreset} onChangeSeedInput={setSeedInput} onChangeLockSeed={setLockSeed}
             history={whiskHistory} onSaveGeneration={handleSaveWhiskGeneration} onDeleteGeneration={handleDeleteWhiskGeneration}
             incomingImage={incomingWhiskImage} onClearIncomingImage={() => setIncomingWhiskImage(null)}
+            onSendToFlow={(img) => { setIncomingFlowImage(img); setMode('flow'); }}
             onOpenLightbox={setLightboxItem} darkMode={darkMode} isDesktopView={isDesktopView}
           />
         )}
 
+        {mode === 'flow' && (
+          <FlowStudio
+            apiKey={apiKey}
+            history={flowHistory}
+            onSaveGeneration={(g) => setFlowHistory((prev) => [g, ...prev].slice(0, 20))}
+            onDeleteGeneration={(id) => setFlowHistory((prev) => prev.filter((f) => f.id !== id))}
+            incomingImage={incomingFlowImage}
+            onClearIncomingImage={() => setIncomingFlowImage(null)}
+            darkMode={darkMode}
+          />
+        )}
+
         {mode === 'gallery' && (
-          <div className="flex-1 overflow-y-auto px-4 sm:px-8 py-6 max-w-6xl w-full mx-auto space-y-4 safe-bottom">
-            <h1 className="text-2xl font-semibold">All Creations ({galleryItems.length}) • <span className="gemini-gradient-text">NAHIM</span></h1>
-            {galleryItems.length === 0 ? (
-              <p className="text-sm text-zinc-500">No images generated yet. Create one in Gemini Chat or Whisk Studio!</p>
+          <div className="flex-1 overflow-y-auto px-4 sm:px-8 py-6 max-w-6xl w-full mx-auto space-y-6 safe-bottom">
+            <h1 className="text-2xl font-semibold">Saved Creations ({galleryItems.length + flowHistory.length}) • <span className="gemini-gradient-text">TriFlow AI</span></h1>
+
+            {flowHistory.length > 0 && (
+              <div className="space-y-3">
+                <h2 className="text-sm font-medium text-teal-300 flex items-center gap-1.5"><Film className="w-4 h-4" /> Flow Videos ({flowHistory.length})</h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
+                  {flowHistory.map((v) => (
+                    <div key={v.id} className="rounded-2xl border border-[#333537] bg-[#1E1F20] overflow-hidden">
+                      <video src={v.videoUrl} controls className="w-full h-44 object-cover bg-black" />
+                      <div className="p-2.5 text-xs truncate text-zinc-300">{v.prompt}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {galleryItems.length === 0 && flowHistory.length === 0 ? (
+              <p className="text-sm text-zinc-500">No creations yet. Create photos or videos in Gemini, Whisk, or Flow!</p>
             ) : (
               <div className={`grid gap-4 ${isDesktopView ? 'grid-cols-4' : 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4'}`}>
                 {galleryItems.map((item) => (
@@ -347,13 +379,10 @@ export default function App() {
                     </button>
                     <div className="p-2.5 space-y-2 text-xs">
                       <div className="truncate text-zinc-300">{item.title}</div>
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300">{item.tier}</span>
-                        {item.seed !== undefined && <span className="text-[10px] text-zinc-500">Seed: {item.seed}</span>}
-                      </div>
                       <div className="flex gap-1.5">
-                        <button onClick={() => downloadImage(item.image, `nahim-${item.tier}.png`, item.tier)} className="flex-1 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center gap-1"><Download className="w-3 h-3" /> Save</button>
+                        <button onClick={() => downloadImage(item.image, `triflow-${item.tier}.png`, item.tier)} className="flex-1 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center gap-1"><Download className="w-3 h-3" /> Save</button>
                         <button onClick={() => { setIncomingWhiskImage(item.image); setMode('whisk'); }} className="flex-1 py-1.5 rounded-xl bg-purple-500/20 text-purple-200 flex items-center justify-center gap-1"><Layers className="w-3 h-3" /> Whisk</button>
+                        <button onClick={() => { setIncomingFlowImage(item.image); setMode('flow'); }} className="flex-1 py-1.5 rounded-xl bg-teal-500/20 text-teal-200 flex items-center justify-center gap-1"><Film className="w-3 h-3" /> Flow</button>
                       </div>
                     </div>
                   </div>
@@ -374,7 +403,7 @@ export default function App() {
         realismMode={realismMode} onChangeRealismMode={setRealismMode}
         cameraPreset={cameraPreset} onChangeCameraPreset={setCameraPreset}
         customGems={customGems} onAddCustomGem={handleAddCustomGem} onDeleteCustomGem={handleDeleteCustomGem}
-        stats={{ chats: sessions.length, images: galleryItems.length }}
+        stats={{ chats: sessions.length, images: galleryItems.length + flowHistory.length }}
         onCloudSyncNow={handleCloudSyncNow} onExportBackup={handleExportBackup} onImportBackup={handleImportBackup}
       />
 
