@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'com.geminiwhisk.studio',
-  appName: 'Whisk by NAHIM',
+  appName: 'TriFlow AI',
   webDir: 'dist',
   server: {
     androidScheme: 'https',
@@ -13,7 +13,7 @@ const config: CapacitorConfig = {
       providers: ['google.com'],
     },
     SplashScreen: {
-      launchShowDuration: 1500,
+      launchShowDuration: 0,
       backgroundColor: '#131314',
       showSpinner: false,
     },
