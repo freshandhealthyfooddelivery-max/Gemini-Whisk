@@ -22,6 +22,16 @@ function setCors(res: VercelResponse) {
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Gemini-Key');
 }
 
+async function fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs = 20000): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function extractImages(parts: Part[] = []) {
   return parts
     .filter((p) => p.inlineData?.data)
@@ -36,9 +46,8 @@ function round16(n: number): number {
   return Math.max(512, Math.min(1024, Math.round(n / 16) * 16));
 }
 
-function aspectRatioToSize(ratio?: string, isRefEdit?: boolean): { width: number; height: number } {
-  // Keep <= 1024px for maximum Cloudflare FLUX.2 Dev & Klein stability (prevents error 3043)
-  const maxEdge = isRefEdit ? 1024 : 1024;
+function aspectRatioToSize(ratio?: string): { width: number; height: number } {
+  const maxEdge = 1024;
   const ratioMap: Record<string, [number, number]> = {
     '1:1': [1, 1],
     '16:9': [16, 9],
@@ -306,11 +315,15 @@ async function callGroqText(
               : m
           );
 
-      const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model, messages: safeMessages, max_tokens: 2048 }),
-      });
+      const res = await fetchWithTimeout(
+        'https://api.groq.com/openai/v1/chat/completions',
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model, messages: safeMessages, max_tokens: 2048 }),
+        },
+        15000
+      );
       if (!res.ok) continue;
       const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
       const text = data.choices?.[0]?.message?.content;
@@ -338,13 +351,14 @@ async function callCloudflareText(
 
   for (const model of cfModels) {
     try {
-      const res = await fetch(
+      const res = await fetchWithTimeout(
         `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/${model}`,
         {
           method: 'POST',
           headers: { Authorization: `Bearer ${apiToken}`, 'Content-Type': 'application/json' },
           body: JSON.stringify({ messages, max_tokens: 2048 }),
-        }
+        },
+        15000
       );
       if (!res.ok) continue;
       const data = (await res.json()) as {
@@ -453,21 +467,25 @@ async function callCloudflareImage(params: {
       });
     }
 
-    res = await fetch(url, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${apiToken}` },
-      body: form,
-    });
+    res = await fetchWithTimeout(
+      url,
+      { method: 'POST', headers: { Authorization: `Bearer ${apiToken}` }, body: form },
+      24000
+    );
   } else {
     const jsonBody = isSchnell
       ? { prompt: params.prompt, steps: 8 }
       : { prompt: params.prompt, width: params.width, height: params.height, seed: params.seed };
 
-    res = await fetch(url, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${apiToken}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify(jsonBody),
-    });
+    res = await fetchWithTimeout(
+      url,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${apiToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(jsonBody),
+      },
+      20000
+    );
   }
 
   if (!res.ok) {
@@ -497,15 +515,75 @@ async function callPollinationsImage(params: {
   width: number;
   height: number;
   seed: number;
+  refImages?: Array<{ mimeType: string; data: string }>;
 }): Promise<{ mimeType: string; data: string; previewUrl: string }> {
   const apiKey = process.env.POLLINATIONS_API_KEY?.trim();
   if (!apiKey) throw new Error('Missing POLLINATIONS_API_KEY in Vercel');
 
   const cleanModel = params.model.replace(/^pollinations:/, '') || 'flux';
+
+  // If reference images are provided, use Pollinations OpenAI-compatible Image Edits endpoint!
+  if (params.refImages?.length) {
+    const form = new FormData();
+    form.append('model', cleanModel);
+    form.append('prompt', params.prompt.slice(0, 1500));
+    form.append('size', `${params.width}x${params.height}`);
+    params.refImages.slice(0, 4).forEach((img, idx) => {
+      const buf = Buffer.from(img.data, 'base64');
+      const blob = new Blob([buf], { type: img.mimeType || 'image/jpeg' });
+      form.append('image', blob, `ref_${idx}.jpg`);
+    });
+
+    const editRes = await fetchWithTimeout(
+      'https://gen.pollinations.ai/v1/images/edits',
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${apiKey}` },
+        body: form,
+      },
+      25000
+    );
+
+    if (!editRes.ok) {
+      const errTxt = await editRes.text().catch(() => String(editRes.status));
+      throw new Error(`Pollinations ${cleanModel} (${editRes.status}): ${errTxt.slice(0, 140)}`);
+    }
+
+    const ct = editRes.headers.get('content-type') || '';
+    if (ct.includes('application/json')) {
+      const json = (await editRes.json()) as {
+        data?: Array<{ b64_json?: string; url?: string }>;
+      };
+      const item = json.data?.[0];
+      if (item?.b64_json) {
+        return {
+          mimeType: 'image/png',
+          data: item.b64_json,
+          previewUrl: `data:image/png;base64,${item.b64_json}`,
+        };
+      }
+      if (item?.url) {
+        const imgFetch = await fetchWithTimeout(item.url, {}, 15000);
+        if (imgFetch.ok) {
+          const buf = Buffer.from(await imgFetch.arrayBuffer());
+          const data = buf.toString('base64');
+          const mimeType = imgFetch.headers.get('content-type')?.split(';')[0] || 'image/png';
+          return { mimeType, data, previewUrl: `data:${mimeType};base64,${data}` };
+        }
+      }
+      throw new Error(`Pollinations ${cleanModel}: empty edit payload`);
+    }
+
+    const buf = Buffer.from(await editRes.arrayBuffer());
+    const data = buf.toString('base64');
+    const mimeType = ct.split(';')[0] || 'image/png';
+    return { mimeType, data, previewUrl: `data:${mimeType};base64,${data}` };
+  }
+
   const encodedPrompt = encodeURIComponent(params.prompt.slice(0, 1000));
   const url = `https://gen.pollinations.ai/image/${encodedPrompt}?model=${encodeURIComponent(cleanModel)}&width=${params.width}&height=${params.height}&seed=${params.seed}&nologo=true&enhance=false`;
 
-  const res = await fetch(url, { headers: { Authorization: `Bearer ${apiKey}` } });
+  const res = await fetchWithTimeout(url, { headers: { Authorization: `Bearer ${apiKey}` } }, 22000);
   if (!res.ok) {
     const errTxt = await res.text().catch(() => String(res.status));
     throw new Error(`Pollinations ${cleanModel} (${res.status}): ${errTxt.slice(0, 140)}`);
@@ -559,7 +637,6 @@ async function synthesizeFluxPrompt(
     }
   }
 
-  // If user turned Auto-Translate OFF and text has no Bangla/non-English or user wants raw prompt
   if (options.autoTranslateBangla === false) {
     return [framingText, identityRule.replace(/^Start with:\s*"|"/g, ''), bodySkinText, rawText]
       .filter(Boolean)
@@ -617,7 +694,7 @@ async function generateHyperRealImage(
   }
 ) {
   const hasRefs = Boolean(params.refImages?.length) && params.identityLockMode !== 'off';
-  const { width, height } = aspectRatioToSize(params.aspectRatio, hasRefs);
+  const { width, height } = aspectRatioToSize(params.aspectRatio);
   const usedSeed =
     typeof params.seed === 'number' && Number.isFinite(params.seed)
       ? Math.max(0, Math.floor(params.seed))
@@ -649,8 +726,7 @@ async function generateHyperRealImage(
     'gemini-2.5-flash-image',
   ];
 
-  // CRITICAL FIX: When reference photos are attached, ONLY run reference-capable models!
-  // Never fall back to text-only models (flux-1-schnell / pollinations) that invent random strangers!
+  // Reference-capable models ONLY when hasRefs=true (NEVER falls back to text-only random faces)
   const cfChain = hasRefs
     ? [
         '@cf/black-forest-labs/flux-2-dev',
@@ -667,7 +743,13 @@ async function generateHyperRealImage(
       ];
 
   const pollinationsChain = hasRefs
-    ? []
+    ? [
+        'pollinations:nanobanana',
+        'pollinations:seedream',
+        'pollinations:klein',
+        'pollinations:kontext',
+        'pollinations:gptimage',
+      ]
     : [
         'pollinations:nanobanana',
         'pollinations:seedream',
@@ -675,12 +757,18 @@ async function generateHyperRealImage(
         'pollinations:flux',
       ];
 
+  const isRefCapable = (id: string) =>
+    id.startsWith('gemini-') ||
+    id.includes('flux-2-dev') ||
+    id.includes('flux-2-klein') ||
+    id === 'pollinations:nanobanana' ||
+    id === 'pollinations:seedream' ||
+    id === 'pollinations:klein' ||
+    id === 'pollinations:kontext' ||
+    id === 'pollinations:gptimage';
+
   const pipeline: string[] = [];
   const choice = params.modelChoice || 'auto';
-
-  const isRefCapable = (id: string) =>
-    id.startsWith('gemini-') || id.includes('flux-2-dev') || id.includes('flux-2-klein');
-
   if (choice !== 'auto' && (!hasRefs || isRefCapable(choice))) {
     pipeline.push(choice);
   }
@@ -697,6 +785,8 @@ async function generateHyperRealImage(
   const cfErrors: string[] = [];
   const polliErrors: string[] = [];
   let skipRemainingPaidGoogle = false;
+  let skipRemainingCloudflare = false;
+  let skipRemainingPollinations = false;
 
   for (const modelId of pipeline) {
     if (ai && modelId.startsWith('gemini-')) {
@@ -774,6 +864,7 @@ async function generateHyperRealImage(
     }
 
     if (modelId.startsWith('@cf/')) {
+      if (skipRemainingCloudflare) continue;
       try {
         const cfImg = await callCloudflareImage({
           model: modelId,
@@ -791,11 +882,16 @@ async function generateHyperRealImage(
           engine: choice === 'auto' ? `Auto → Cloudflare ${shortName}` : `Cloudflare ${shortName}`,
         };
       } catch (err) {
-        cfErrors.push(err instanceof Error ? err.message : `${modelId} failed`);
+        const msg = err instanceof Error ? err.message : `${modelId} failed`;
+        cfErrors.push(msg);
+        if (msg.includes('(429)') || msg.includes('10,000 neurons') || msg.includes('(401)') || msg.includes('(403)')) {
+          skipRemainingCloudflare = true;
+        }
       }
     }
 
-    if (modelId.startsWith('pollinations:') && !hasRefs) {
+    if (modelId.startsWith('pollinations:')) {
+      if (skipRemainingPollinations) continue;
       try {
         const polliImg = await callPollinationsImage({
           model: modelId,
@@ -803,6 +899,7 @@ async function generateHyperRealImage(
           width,
           height,
           seed: usedSeed,
+          refImages: hasRefs ? params.refImages : undefined,
         });
         const shortName = modelId.replace('pollinations:', '');
         return {
@@ -811,14 +908,18 @@ async function generateHyperRealImage(
           engine: choice === 'auto' ? `Auto → Pollinations ${shortName}` : `Pollinations ${shortName}`,
         };
       } catch (err) {
-        polliErrors.push(err instanceof Error ? err.message : `${modelId} failed`);
+        const msg = err instanceof Error ? err.message : `${modelId} failed`;
+        polliErrors.push(msg);
+        if (msg.includes('Missing POLLINATIONS_API_KEY') || msg.includes('(401)') || msg.includes('(402)')) {
+          skipRemainingPollinations = true;
+        }
       }
     }
   }
 
   throw new Error(
     hasRefs
-      ? `Identity-Lock engines could not complete (${cfErrors[0] || googleErrorNote || 'check Cloudflare FLUX.2 quota/token'}).`
+      ? `Identity-Lock engines busy — CF: ${cfErrors[0] || 'N/A'} || Pollinations: ${polliErrors[0] || 'N/A'}`
       : `Google: ${googleErrorNote || '0 quota'} || CF: ${cfErrors[0] || 'Unavailable'} || Pollinations: ${polliErrors[0] || 'Unavailable'}`
   );
 }
@@ -1082,13 +1183,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           };
           if (previousInteractionId) body.previous_interaction_id = previousInteractionId;
 
-          const omniRes = await fetch(
+          const omniRes = await fetchWithTimeout(
             'https://generativelanguage.googleapis.com/v1beta/interactions',
             {
               method: 'POST',
               headers: { 'x-goog-api-key': geminiKey, 'Content-Type': 'application/json' },
               body: JSON.stringify(body),
-            }
+            },
+            15000
           );
 
           if (omniRes.ok) {
@@ -1131,7 +1233,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         framePrompts.map((fp, idx) =>
           generateHyperRealImage(ai, {
             prompt: fp,
-            modelChoice: refImages.length > 0 && identityLockMode !== 'off' ? 'auto' : '@cf/black-forest-labs/flux-1-schnell',
+            modelChoice: refImages.length > 0 && identityLockMode !== 'off' ? 'auto' : 'pollinations:flux',
             aspectRatio,
             resolutionTier: 'FHD',
             realismMode: 'candid',
@@ -1156,9 +1258,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (!interactionId || !geminiKey) {
         return res.status(400).json({ error: 'Missing interactionId or Gemini API key' });
       }
-      const pollRes = await fetch(
+      const pollRes = await fetchWithTimeout(
         `https://generativelanguage.googleapis.com/v1beta/interactions/${encodeURIComponent(interactionId)}`,
-        { headers: { 'x-goog-api-key': geminiKey } }
+        { headers: { 'x-goog-api-key': geminiKey } },
+        15000
       );
       const data = (await pollRes.json()) as Record<string, unknown>;
       if (!pollRes.ok) {
@@ -1175,7 +1278,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           });
         }
         if (vid && 'uri' in vid && vid.uri) {
-          const dl = await fetch(vid.uri, { headers: { 'x-goog-api-key': geminiKey } });
+          const dl = await fetchWithTimeout(vid.uri, { headers: { 'x-goog-api-key': geminiKey } }, 20000);
           if (dl.ok) {
             const b64 = Buffer.from(await dl.arrayBuffer()).toString('base64');
             return res.status(200).json({
