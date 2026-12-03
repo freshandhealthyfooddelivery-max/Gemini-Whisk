@@ -33,12 +33,12 @@ function extractImages(parts: Part[] = []) {
 }
 
 function round16(n: number): number {
-  return Math.max(512, Math.min(1536, Math.round(n / 16) * 16));
+  return Math.max(512, Math.min(1024, Math.round(n / 16) * 16));
 }
 
-function aspectRatioToSize(ratio?: string, tier?: string): { width: number; height: number } {
-  const highRes = tier && tier !== 'HD';
-  const base = highRes ? 1280 : 1024;
+function aspectRatioToSize(ratio?: string, isRefEdit?: boolean): { width: number; height: number } {
+  // Keep <= 1024px for maximum Cloudflare FLUX.2 Dev & Klein stability (prevents error 3043)
+  const maxEdge = isRefEdit ? 1024 : 1024;
   const ratioMap: Record<string, [number, number]> = {
     '1:1': [1, 1],
     '16:9': [16, 9],
@@ -51,13 +51,11 @@ function aspectRatioToSize(ratio?: string, tier?: string): { width: number; heig
     '4:5': [4, 5],
   };
   const [rw, rh] = ratioMap[ratio || '1:1'] || [1, 1];
-  if (rw === rh) return { width: round16(base), height: round16(base) };
+  if (rw === rh) return { width: maxEdge, height: maxEdge };
   if (rw > rh) {
-    const w = highRes ? 1408 : 1280;
-    return { width: round16(w), height: round16((w * rh) / rw) };
+    return { width: maxEdge, height: round16((maxEdge * rh) / rw) };
   }
-  const h = highRes ? 1408 : 1280;
-  return { width: round16((h * rw) / rh), height: round16(h) };
+  return { width: round16((maxEdge * rw) / rh), height: maxEdge };
 }
 
 function toGeminiImageSize(tier?: string): '1K' | '2K' | '4K' {
@@ -81,15 +79,64 @@ interface ProPhotoDirectives {
   lightingPreset?: string;
   shotFraming?: string;
   colorGrade?: string;
+  bodyBuild?: string;
+  skinTone?: string;
   resolutionTier?: string;
+}
+
+function buildFramingPrefix(shotFraming?: string): string {
+  const frameMap: Record<string, string> = {
+    fullbody: 'WIDE FULL-BODY HEAD-TO-TOE PHOTOGRAPH showing the entire person from head to feet and shoes standing with space around them (NOT cropped, NOT close-up)',
+    three_quarter: 'THREE-QUARTER KNEE-UP PHOTOGRAPH showing the person from head down to knees',
+    medium: 'HALF-BODY WAIST-UP PORTRAIT PHOTOGRAPH showing the person from waist up with arms, hands, and outfit clearly visible',
+    closeup: 'CLOSE-UP PORTRAIT PHOTOGRAPH framing head and shoulders clearly',
+    eyelevel: 'EYE-LEVEL CANDID PHOTOGRAPH',
+    lowangle: 'LOW-ANGLE HERO PERSPECTIVE PHOTOGRAPH',
+    ots: 'OVER-THE-SHOULDER CINEMATIC PERSPECTIVE',
+    drone: 'AERIAL WIDE-ANGLE VIEW',
+    auto: '',
+  };
+  return frameMap[shotFraming || 'auto'] || '';
+}
+
+function buildBodySkinDirective(bodyBuild?: string, skinTone?: string, lockMode?: string): string {
+  if (lockMode === 'off') return '';
+  const parts: string[] = [];
+
+  if (lockMode === 'face-custom-body') {
+    const bodyMap: Record<string, string> = {
+      slim: 'slim, lean body build',
+      athletic: 'fit, athletic, toned body build',
+      muscular: 'well-built, muscular, broad-shouldered body build',
+      chubby: 'healthy, fuller, softly rounded chubby body build',
+      heavy: 'heavy, broad, plus-size body build',
+      original: '',
+    };
+    if (bodyBuild && bodyMap[bodyBuild]) {
+      parts.push(`Give the person a ${bodyMap[bodyBuild]} while keeping their exact face 100% unchanged`);
+    }
+  }
+
+  const skinMap: Record<string, string> = {
+    clear_glow: 'clean, clear, naturally healthy glowing skin while preserving exact facial identity and natural pores',
+    fairer_bright: 'brighter, clearer, fairer skin complexion while preserving 100% of the exact facial features and identity',
+    warm_tan: 'warm sunlit wheatish tan skin tone while keeping exact facial identity',
+    deep_rich: 'deep rich natural skin tone while keeping exact facial identity',
+    original: '',
+  };
+  if (skinTone && skinMap[skinTone]) {
+    parts.push(skinMap[skinTone]);
+  }
+
+  return parts.join(', ');
 }
 
 function buildProPhotoSuffix(d: ProPhotoDirectives): string {
   const styleMap: Record<string, string> = {
     candid:
-      'raw unedited real-life photograph, authentic real human skin with visible pores, fine natural imperfections, asymmetrical facial details, stray hairs, real fabric creases, candid documentary realism, zero airbrushing, zero CGI sheen, indistinguishable from a real photograph',
+      'raw unedited real-life photograph, authentic real human skin with subtle pores and natural details, real fabric folds, candid documentary realism, zero airbrushing, zero CGI sheen',
     photo:
-      'authentic unretouched DSLR photograph, natural human skin texture with fine pores, realistic eye catchlights, genuine real-world depth, NOT 3D render, NOT plastic skin',
+      'authentic unretouched DSLR photograph, natural human skin texture, realistic eye catchlights, genuine real-world depth, NOT 3D render, NOT plastic skin',
     cinematic:
       '35mm motion picture film still, subtle Kodak Vision3 grain, authentic film depth of field, natural skin texture',
     anime: 'high-budget theatrical anime film still, crisp cel shading, expressive lighting',
@@ -99,68 +146,50 @@ function buildProPhotoSuffix(d: ProPhotoDirectives): string {
   };
 
   const bodyMap: Record<string, string> = {
-    iphone16: 'captured on iPhone 16 Pro main camera, crisp handheld mobile realism',
-    sony_a7rv: 'shot on Sony A7R V full-frame mirrorless camera, extraordinary micro-detail',
-    canon_r5: 'shot on Canon EOS R5, true-to-life natural skin tone reproduction',
-    leica_m11: 'shot on Leica M11 rangefinder, authentic optical character',
-    arri_alexa: 'shot on ARRI Alexa 65 cinema camera, rich dynamic range',
-    portra400: 'shot on analog Kodak Portra 400 35mm film, organic film grain',
+    iphone16: 'captured on iPhone 16 Pro main camera',
+    sony_a7rv: 'shot on Sony A7R V full-frame camera',
+    canon_r5: 'shot on Canon EOS R5, true natural skin tones',
+    leica_m11: 'shot on Leica M11 rangefinder',
+    arri_alexa: 'shot on ARRI Alexa 65 cinema camera',
+    portra400: 'shot on Kodak Portra 400 35mm film',
     auto: '',
   };
 
   const lensMap: Record<string, string> = {
-    wide24: '24mm f/2.8 wide-angle environmental lens',
-    street35: '35mm f/2.0 documentary street lens, natural perspective',
-    natural50: '50mm f/1.4 natural prime lens, true human eye perspective',
-    portrait85: '85mm f/1.4 GM prime portrait lens, creamy optical bokeh, tack sharp eyes',
-    tele135: '135mm f/1.8 telephoto portrait compression, clean subject separation',
-    macro: '100mm f/2.8 macro lens, extreme micro-detail on skin pores and fabric weave',
+    wide24: '24mm f/2.8 wide-angle lens',
+    street35: '35mm f/2.0 street lens',
+    natural50: '50mm f/1.4 natural prime lens',
+    portrait85: '85mm f/1.4 portrait lens, optical bokeh',
+    tele135: '135mm f/1.8 telephoto lens',
+    macro: '100mm f/2.8 macro lens',
     auto: '',
   };
 
   const lightMap: Record<string, string> = {
-    daylight: 'natural crisp outdoor daylight with realistic ambient shadows',
-    golden: 'warm golden hour late-afternoon sunlight, soft natural rim light on hair',
-    overcast: 'soft diffused overcast natural shade, even flattering skin illumination',
-    studio: 'professional studio softbox key light with subtle hair rim light',
-    chiaroscuro: 'dramatic low-key directional lighting, deep natural shadows',
-    neon: 'real night street ambient neon reflections and wet pavement glow',
-    flash90s: 'candid direct on-camera flash photography with authentic shadow falloff',
-    auto: '',
-  };
-
-  const frameMap: Record<string, string> = {
-    closeup: 'intimate close-up portrait framing head and shoulders',
-    medium: 'medium waist-up portrait framing showing pose and upper outfit',
-    fullbody: 'full-body head-to-toe shot showing complete posture, stance, and shoes',
-    eyelevel: 'natural eye-level candid framing',
-    lowangle: 'slightly low-angle heroic perspective',
-    ots: 'over-the-shoulder cinematic perspective',
-    drone: 'aerial wide-angle perspective',
+    daylight: 'natural outdoor daylight with realistic shadows',
+    golden: 'warm golden hour sunlight, soft rim light',
+    overcast: 'soft diffused overcast natural shade',
+    studio: 'studio softbox key light with subtle rim light',
+    chiaroscuro: 'dramatic low-key lighting',
+    neon: 'night street neon reflections',
+    flash90s: 'candid direct flash photography',
     auto: '',
   };
 
   const colorMap: Record<string, string> = {
-    warm_cine: 'warm subtle cinematic color grade',
-    cool_moody: 'cool moody atmospheric color tones',
-    kodak: 'warm analog Kodak film color palette',
-    bw_contrast: 'rich high-contrast monochrome black and white editorial photography',
+    warm_cine: 'warm cinematic color grade',
+    cool_moody: 'cool moody color tones',
+    kodak: 'warm Kodak film palette',
+    bw_contrast: 'high-contrast black and white editorial photography',
     auto: '',
   };
-
-  const tierBoost =
-    d.resolutionTier && d.resolutionTier !== 'HD'
-      ? 'tack-sharp optical focus, lifelike micro-contrast'
-      : '';
 
   return [
     styleMap[d.realismMode || 'candid'] ?? styleMap.candid,
     bodyMap[d.cameraBody || 'auto'] ?? '',
     lensMap[d.cameraPreset || 'auto'] ?? '',
     lightMap[d.lightingPreset || 'auto'] ?? '',
-    frameMap[d.shotFraming || 'auto'] ?? '',
     colorMap[d.colorGrade || 'auto'] ?? '',
-    tierBoost,
   ]
     .filter(Boolean)
     .join(', ');
@@ -279,16 +308,11 @@ async function callGroqText(
 
       const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
         method: 'POST',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-        },
+        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ model, messages: safeMessages, max_tokens: 2048 }),
       });
       if (!res.ok) continue;
-      const data = (await res.json()) as {
-        choices?: Array<{ message?: { content?: string } }>;
-      };
+      const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
       const text = data.choices?.[0]?.message?.content;
       if (text) return { text, modelUsed: `Groq (${model.split('/').pop()})` };
     } catch {
@@ -318,10 +342,7 @@ async function callCloudflareText(
         `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/${model}`,
         {
           method: 'POST',
-          headers: {
-            Authorization: `Bearer ${apiToken}`,
-            'Content-Type': 'application/json',
-          },
+          headers: { Authorization: `Bearer ${apiToken}`, 'Content-Type': 'application/json' },
           body: JSON.stringify({ messages, max_tokens: 2048 }),
         }
       );
@@ -408,7 +429,6 @@ async function callCloudflareImage(params: {
   const isFlux2Dev = params.model.includes('flux-2-dev');
   const isFlux2Klein = params.model.includes('flux-2-klein');
   const isSchnell = params.model.includes('flux-1-schnell');
-  const isSdxlLight = params.model.includes('stable-diffusion-xl-lightning');
 
   const guidance = params.guidanceScale && Number.isFinite(params.guidanceScale) ? params.guidanceScale : 5.0;
 
@@ -441,16 +461,11 @@ async function callCloudflareImage(params: {
   } else {
     const jsonBody = isSchnell
       ? { prompt: params.prompt, steps: 8 }
-      : isSdxlLight
-      ? { prompt: params.prompt }
       : { prompt: params.prompt, width: params.width, height: params.height, seed: params.seed };
 
     res = await fetch(url, {
       method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiToken}`,
-        'Content-Type': 'application/json',
-      },
+      headers: { Authorization: `Bearer ${apiToken}`, 'Content-Type': 'application/json' },
       body: JSON.stringify(jsonBody),
     });
   }
@@ -507,43 +522,67 @@ async function synthesizeFluxPrompt(
   parts: Part[],
   hasRefImages: boolean,
   strictLock: boolean,
-  identityLockMode?: string,
-  hasPoseDressRef?: boolean,
-  negativePrompt?: string
+  options: {
+    identityLockMode?: string;
+    hasPoseDressRef?: boolean;
+    negativePrompt?: string;
+    shotFraming?: string;
+    bodyBuild?: string;
+    skinTone?: string;
+    autoTranslateBangla?: boolean;
+  }
 ): Promise<string> {
   const rawText = parts.filter((p) => p.text).map((p) => p.text).join(' ').trim();
-  const mode = identityLockMode || (strictLock ? 'face-only' : 'loose');
+  const mode = options.identityLockMode || (strictLock ? 'body-and-face' : 'off');
+  const framingText = buildFramingPrefix(options.shotFraming);
+  const bodySkinText = buildBodySkinDirective(options.bodyBuild, options.skinTone, mode);
 
   let identityRule = '';
-  if (hasRefImages) {
-    if (hasPoseDressRef && mode === 'face-only') {
+  if (hasRefImages && mode !== 'off') {
+    if (options.hasPoseDressRef) {
+      if (mode === 'face-custom-body') {
+        identityRule =
+          'Start with: "Keep the EXACT face, eyes, nose, eyebrows, lips, and facial identity of the person in the first reference image (image 1) 100% unchanged. Transfer ONLY the outfit, accessories, pose, and body language from the second reference image (image 2) onto the person from image 1."';
+      } else {
+        identityRule =
+          'Start with: "Keep the EXACT person (100% identical face, facial identity, body proportions, and natural build) from the first reference image (image 1) completely unchanged. Transfer ONLY the exact dress, accessories, pose, and body language from the second reference image (image 2) onto the exact person from image 1."';
+      }
+    } else if (mode === 'body-and-face') {
       identityRule =
-        'CRITICAL DUAL-IMAGE IDENTITY LOCK: Start the prompt with: "Keep the 100% exact face, facial bone structure, eye shape, nose, lips, skin tone, hair/beard identity, and age of the person in image 0 completely unchanged. Transfer ONLY the clothing, pose, gesture, and body language from image 1 onto the exact person from image 0."';
-    } else if (mode === 'face-only') {
+        'Start with: "Keep the EXACT person from the first reference image (image 1)—preserving their 100% identical face AND exact natural body proportions—completely unchanged, changing ONLY their outfit, accessories, pose, body language, and scene as requested."';
+    } else if (mode === 'face-custom-body') {
       identityRule =
-        'CRITICAL FACE LOCK (FREE POSE & DRESS): Start the prompt with: "Preserve the 100% exact face, facial features, eye shape, nose, lips, skin tone, and identity of the person in image 0 completely unchanged without altering or smoothing their face, while completely changing their clothing, pose, body language, and environment as described."';
+        'Start with: "Preserve the 100% EXACT face, facial bone structure, eyes, nose, lips, and identity of the person in the first reference image (image 1) completely unchanged without morphing into anyone else, while adjusting body build, skin clarity/tone, dress, pose, and scene as instructed."';
     } else if (mode === 'full-person') {
       identityRule =
-        'STRICT FULL PERSON + OUTFIT LOCK: Start the prompt with: "Keep the exact person, face, hairstyle, and exact outfit from image 0 completely unchanged, placing them naturally into the requested scene."';
-    } else {
-      identityRule = 'Incorporate visual inspiration from the attached reference image(s) naturally.';
+        'Start with: "Keep the exact person, face, hairstyle, body, and exact outfit from the first reference image (image 1) completely unchanged, placing them naturally into the requested scene."';
     }
   }
 
+  // If user turned Auto-Translate OFF and text has no Bangla/non-English or user wants raw prompt
+  if (options.autoTranslateBangla === false) {
+    return [framingText, identityRule.replace(/^Start with:\s*"|"/g, ''), bodySkinText, rawText]
+      .filter(Boolean)
+      .join('. ')
+      .slice(0, 1200);
+  }
+
   try {
-    const negNote = negativePrompt?.trim() ? `Explicitly avoid: ${negativePrompt.trim()}.` : '';
+    const negNote = options.negativePrompt?.trim() ? `Avoid: ${options.negativePrompt.trim()}.` : '';
     const res = await generateTextWithFallback(ai, 'auto', [
       {
         role: 'user',
         parts: [
           ...parts,
           {
-            text: `You are a precision visual translator and photography director.
-Translate and structure the user's exact request (whether in Bangla or English) into ONE accurate English image prompt (under 155 words).
-STRICT RULES:
-1. ${identityRule || 'Keep 100% of EVERY detail the user asked for (exact person count, age, ethnicity/Bangladeshi appearance if implied, clothing, pose, body language, expression, objects, camera angle, background, and lighting).'}
-2. Describe real human anatomy and natural unedited photographic reality (natural skin pores, realistic lighting, genuine fabric, normal eyes and hands).
-3. ${negNote}
+            text: `You are a precision translator and photography director.
+Translate and structure the user's request (from Bangla, Banglish, or English) into ONE clear English image-editing/generation prompt (under 160 words).
+RULES:
+1. ${identityRule || 'Preserve 100% of every detail the user asked for (people, age, clothing, accessories, pose, body language, objects, background, lighting).'}
+2. ${framingText ? `MANDATORY FRAMING: ${framingText}.` : ''}
+3. ${bodySkinText ? `BODY & SKIN INSTRUCTION: ${bodySkinText}.` : ''}
+4. Use "image 1" for the first attached photo and "image 2" for the second attached photo if two photos are present.
+5. ${negNote}
 Output ONLY the final English prompt.`,
           },
         ],
@@ -551,16 +590,7 @@ Output ONLY the final English prompt.`,
     ]);
     return res.text.trim() || rawText.slice(0, 1000);
   } catch {
-    const fallbackPrefix = hasRefImages
-      ? hasPoseDressRef && mode === 'face-only'
-        ? 'Keep the 100% exact face and identity of the person in image 0 unchanged, and apply the exact clothing, pose, and body language of image 1: '
-        : mode === 'face-only'
-        ? 'Keep the 100% exact face and identity of the person in image 0 unchanged while changing pose, body language, and clothing: '
-        : mode === 'full-person'
-        ? 'Keep the exact person and outfit from image 0 unchanged: '
-        : ''
-      : '';
-    return `${fallbackPrefix}${rawText}`.slice(0, 1100);
+    return [framingText, bodySkinText, rawText].filter(Boolean).join('. ').slice(0, 1100);
   }
 }
 
@@ -577,6 +607,8 @@ async function generateHyperRealImage(
     lightingPreset?: string;
     shotFraming?: string;
     colorGrade?: string;
+    bodyBuild?: string;
+    skinTone?: string;
     guidanceScale?: number;
     identityLockMode?: string;
     hasPoseDressRef?: boolean;
@@ -584,12 +616,15 @@ async function generateHyperRealImage(
     refImages?: Array<{ mimeType: string; data: string }>;
   }
 ) {
-  const { width, height } = aspectRatioToSize(params.aspectRatio, params.resolutionTier);
+  const hasRefs = Boolean(params.refImages?.length) && params.identityLockMode !== 'off';
+  const { width, height } = aspectRatioToSize(params.aspectRatio, hasRefs);
   const usedSeed =
     typeof params.seed === 'number' && Number.isFinite(params.seed)
       ? Math.max(0, Math.floor(params.seed))
       : Math.floor(Math.random() * 2147483647);
 
+  const framingPrefix = buildFramingPrefix(params.shotFraming);
+  const bodySkin = buildBodySkinDirective(params.bodyBuild, params.skinTone, params.identityLockMode);
   const suffix = buildProPhotoSuffix({
     realismMode: params.realismMode,
     cameraPreset: params.cameraPreset,
@@ -597,26 +632,30 @@ async function generateHyperRealImage(
     lightingPreset: params.lightingPreset,
     shotFraming: params.shotFraming,
     colorGrade: params.colorGrade,
+    bodyBuild: params.bodyBuild,
+    skinTone: params.skinTone,
     resolutionTier: params.resolutionTier,
   });
 
-  const finalPrompt = suffix
-    ? `${params.prompt}. ${suffix}`.slice(0, 1800)
-    : params.prompt.slice(0, 1800);
+  const finalPrompt = [framingPrefix, params.prompt, bodySkin, suffix]
+    .filter(Boolean)
+    .join('. ')
+    .slice(0, 1800);
 
-  const googleChain = [
+  const googleRefModels = [
     'gemini-nano-banana-2.1',
     'gemini-3-pro-image',
     'gemini-3.1-flash-image',
     'gemini-2.5-flash-image',
   ];
 
-  const cfChain = params.refImages?.length
+  // CRITICAL FIX: When reference photos are attached, ONLY run reference-capable models!
+  // Never fall back to text-only models (flux-1-schnell / pollinations) that invent random strangers!
+  const cfChain = hasRefs
     ? [
         '@cf/black-forest-labs/flux-2-dev',
         '@cf/black-forest-labs/flux-2-klein-9b',
         '@cf/black-forest-labs/flux-2-klein-4b',
-        '@cf/black-forest-labs/flux-1-schnell',
       ]
     : [
         '@cf/black-forest-labs/flux-2-klein-9b',
@@ -625,20 +664,32 @@ async function generateHyperRealImage(
         '@cf/black-forest-labs/flux-2-klein-4b',
         '@cf/black-forest-labs/flux-1-schnell',
         '@cf/leonardo/lucid-origin',
-        '@cf/bytedance/stable-diffusion-xl-lightning',
       ];
 
-  const pollinationsChain = [
-    'pollinations:nanobanana',
-    'pollinations:seedream',
-    'pollinations:zimage',
-    'pollinations:flux',
-  ];
+  const pollinationsChain = hasRefs
+    ? []
+    : [
+        'pollinations:nanobanana',
+        'pollinations:seedream',
+        'pollinations:zimage',
+        'pollinations:flux',
+      ];
 
   const pipeline: string[] = [];
   const choice = params.modelChoice || 'auto';
-  if (choice !== 'auto') pipeline.push(choice);
-  for (const m of [...googleChain, ...cfChain, ...pollinationsChain, 'imagen-4.0-generate-001']) {
+
+  const isRefCapable = (id: string) =>
+    id.startsWith('gemini-') || id.includes('flux-2-dev') || id.includes('flux-2-klein');
+
+  if (choice !== 'auto' && (!hasRefs || isRefCapable(choice))) {
+    pipeline.push(choice);
+  }
+  for (const m of [
+    ...googleRefModels,
+    ...cfChain,
+    ...pollinationsChain,
+    ...(hasRefs ? [] : ['imagen-4.0-generate-001']),
+  ]) {
     if (!pipeline.includes(m)) pipeline.push(m);
   }
 
@@ -652,13 +703,17 @@ async function generateHyperRealImage(
       if (skipRemainingPaidGoogle && modelId !== choice) continue;
       try {
         const geminiParts: Part[] = [];
-        if (params.refImages?.length) {
-          const lockInstruction =
-            params.hasPoseDressRef && params.identityLockMode === 'face-only'
-              ? 'IDENTITY LOCK: Image 0 is the MAIN PERSON whose face, eyes, nose, lips, skin tone, and identity MUST stay 100% identical. Image 1 is ONLY the target pose, body language, and outfit reference.'
-              : params.identityLockMode === 'full-person'
-              ? 'STRICT LOCK: Preserve the exact person and outfit from image 0.'
-              : 'IDENTITY LOCK: Preserve the exact face and identity of the person in image 0 unchanged while changing pose, dress, and scene as instructed.';
+        if (hasRefs && params.refImages?.length) {
+          const lockInstruction = params.hasPoseDressRef
+            ? params.identityLockMode === 'face-custom-body'
+              ? 'CRITICAL DUAL-PHOTO LOCK: Keep the 100% EXACT face and identity of the person in the FIRST photo (image 1) completely unchanged. Copy ONLY the outfit, accessories, pose, and body language from the SECOND photo (image 2).'
+              : 'CRITICAL DUAL-PHOTO LOCK: Keep the 100% EXACT person (identical face AND identical body proportions) from the FIRST photo (image 1). Put them into the exact dress, accessories, pose, and body language of the SECOND photo (image 2).'
+            : params.identityLockMode === 'full-person'
+            ? 'STRICT LOCK: Preserve the exact person, face, body, and outfit from the attached photo (image 1).'
+            : params.identityLockMode === 'face-custom-body'
+            ? 'CRITICAL FACE LOCK: Keep the 100% EXACT face and facial identity of the person in image 1 unchanged while adjusting body build, skin clarity/tone, dress, pose, and scene as instructed.'
+            : 'CRITICAL PERSON LOCK: Keep the EXACT face and natural body proportions of the person in image 1 unchanged while changing ONLY their outfit, accessories, pose, and scene.';
+
           geminiParts.push({ text: lockInstruction });
           params.refImages.slice(0, 14).forEach((img) => {
             geminiParts.push({ inlineData: { mimeType: img.mimeType, data: img.data } });
@@ -697,7 +752,7 @@ async function generateHyperRealImage(
       }
     }
 
-    if (ai && modelId.startsWith('imagen-') && !params.refImages?.length) {
+    if (ai && modelId.startsWith('imagen-') && !hasRefs) {
       if (skipRemainingPaidGoogle && modelId !== choice) continue;
       try {
         const imgRes = await ai.models.generateImages({
@@ -727,7 +782,7 @@ async function generateHyperRealImage(
           height,
           seed: usedSeed,
           guidanceScale: params.guidanceScale,
-          refImages: params.refImages,
+          refImages: hasRefs ? params.refImages : undefined,
         });
         const shortName = modelId.split('/').pop() || modelId;
         return {
@@ -740,7 +795,7 @@ async function generateHyperRealImage(
       }
     }
 
-    if (modelId.startsWith('pollinations:')) {
+    if (modelId.startsWith('pollinations:') && !hasRefs) {
       try {
         const polliImg = await callPollinationsImage({
           model: modelId,
@@ -762,7 +817,9 @@ async function generateHyperRealImage(
   }
 
   throw new Error(
-    `Google: ${googleErrorNote || '0 quota'} || CF: ${cfErrors[0] || 'Unavailable'} || Pollinations: ${polliErrors[0] || 'Unavailable'}`
+    hasRefs
+      ? `Identity-Lock engines could not complete (${cfErrors[0] || googleErrorNote || 'check Cloudflare FLUX.2 quota/token'}).`
+      : `Google: ${googleErrorNote || '0 quota'} || CF: ${cfErrors[0] || 'Unavailable'} || Pollinations: ${polliErrors[0] || 'Unavailable'}`
   );
 }
 
@@ -855,9 +912,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           lastTurn?.parts || [{ text: imgPrompt }],
           refImages.length > 0,
           true,
-          payload.identityLockMode,
-          Boolean(payload.hasPoseDressRef),
-          payload.negativePrompt
+          {
+            identityLockMode: payload.identityLockMode,
+            hasPoseDressRef: Boolean(payload.hasPoseDressRef),
+            negativePrompt: payload.negativePrompt,
+            shotFraming: payload.shotFraming,
+            bodyBuild: payload.bodyBuild,
+            skinTone: payload.skinTone,
+            autoTranslateBangla: payload.autoTranslateBangla,
+          }
         );
         const generated = await generateHyperRealImage(ai, {
           prompt: synthesized,
@@ -870,6 +933,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           lightingPreset: payload.lightingPreset,
           shotFraming: payload.shotFraming,
           colorGrade: payload.colorGrade,
+          bodyBuild: payload.bodyBuild,
+          skinTone: payload.skinTone,
           guidanceScale: payload.guidanceScale,
           identityLockMode: payload.identityLockMode,
           hasPoseDressRef: Boolean(payload.hasPoseDressRef),
@@ -910,6 +975,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           lightingPreset: payload.lightingPreset,
           shotFraming: payload.shotFraming,
           colorGrade: payload.colorGrade,
+          bodyBuild: payload.bodyBuild,
+          skinTone: payload.skinTone,
           guidanceScale: payload.guidanceScale,
           identityLockMode: payload.identityLockMode,
           hasPoseDressRef: Boolean(payload.hasPoseDressRef),
@@ -935,9 +1002,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         parts,
         refImages.length > 0,
         Boolean(payload.strictLock),
-        payload.identityLockMode,
-        Boolean(payload.hasPoseDressRef),
-        payload.negativePrompt
+        {
+          identityLockMode: payload.identityLockMode,
+          hasPoseDressRef: Boolean(payload.hasPoseDressRef),
+          negativePrompt: payload.negativePrompt,
+          shotFraming: payload.shotFraming,
+          bodyBuild: payload.bodyBuild,
+          skinTone: payload.skinTone,
+          autoTranslateBangla: payload.autoTranslateBangla,
+        }
       );
       const generated = await generateHyperRealImage(ai, {
         prompt: synthesized,
@@ -950,6 +1023,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         lightingPreset: payload.lightingPreset,
         shotFraming: payload.shotFraming,
         colorGrade: payload.colorGrade,
+        bodyBuild: payload.bodyBuild,
+        skinTone: payload.skinTone,
         guidanceScale: payload.guidanceScale,
         identityLockMode: payload.identityLockMode,
         hasPoseDressRef: Boolean(payload.hasPoseDressRef),
@@ -969,18 +1044,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const aspectRatio = payload.aspectRatio === '9:16' ? '9:16' : '16:9';
       const durationSec = Number(payload.durationSec) || 6;
       const cameraMotion = String(payload.cameraMotion || 'auto');
-      const identityLockMode = String(payload.identityLockMode || 'face-only');
+      const identityLockMode = String(payload.identityLockMode || 'body-and-face');
       const refImages = (payload.refImages || []) as Array<{ mimeType: string; data: string }>;
       const previousInteractionId = payload.previousInteractionId as string | undefined;
       const modelChoice = String(payload.model || 'auto');
 
       const lockText =
-        refImages.length > 0
+        refImages.length > 0 && identityLockMode !== 'off'
           ? identityLockMode === 'full-person'
-            ? 'STRICT PERSON + OUTFIT LOCK: Keep the exact person and clothing from image 0 completely unchanged.'
-            : identityLockMode === 'face-only'
-            ? 'CRITICAL IDENTITY LOCK: Keep the 100% exact face, facial structure, eyes, nose, lips, skin tone, and identity of the person in image 0 unchanged while adapting clothing, pose, body language, and scene as described.'
-            : ''
+            ? 'STRICT PERSON + OUTFIT LOCK: Keep the exact person and clothing from image 1 completely unchanged.'
+            : 'CRITICAL IDENTITY LOCK: Keep the 100% exact face, facial structure, eyes, nose, lips, skin tone, and identity of the person in image 1 unchanged while adapting clothing, pose, body language, and scene as described.'
           : '';
 
       const camText =
@@ -1058,7 +1131,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         framePrompts.map((fp, idx) =>
           generateHyperRealImage(ai, {
             prompt: fp,
-            modelChoice: refImages.length > 0 ? 'auto' : '@cf/black-forest-labs/flux-1-schnell',
+            modelChoice: refImages.length > 0 && identityLockMode !== 'off' ? 'auto' : '@cf/black-forest-labs/flux-1-schnell',
             aspectRatio,
             resolutionTier: 'FHD',
             realismMode: 'candid',
