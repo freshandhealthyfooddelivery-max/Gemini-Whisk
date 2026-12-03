@@ -2,15 +2,16 @@ import React, { useEffect, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   Send, ImagePlus, Sparkles, Download, Layers, X, Wand2, Pencil, Copy, Check,
-  RotateCcw, Volume2, Mic, Square, Lock, Unlock, Dices, Sliders, FileText, ZoomIn, Film,
+  RotateCcw, Volume2, Mic, Square, Lock, Unlock, Dices, SlidersHorizontal,
+  FileText, ZoomIn, Film, LayoutGrid, ChevronDown,
 } from 'lucide-react';
 import {
   AspectRatio, ChatMessage, ChatSession, CustomGem, ImageAttachment,
-  RealismStyle, ResolutionTier, UsageUpdate,
+  RealismStyle, ResolutionTier,
 } from '../types';
 import {
-  ASPECT_RATIOS, CAMERA_PRESETS, CHAT_MODELS, enhancePromptWithGemini,
-  generateChatImage, IMAGE_MODELS, REALISM_MODES, RESOLUTION_TIERS, streamGeminiChat,
+  ASPECT_RATIOS, CAMERA_PRESETS, enhancePromptWithGemini, generateChatImage,
+  isImageModelId, REALISM_MODES, RESOLUTION_TIERS, streamGeminiChat, UNIFIED_MODELS,
 } from '../services/gemini';
 import { downloadImage, fileToOptimizedAttachment } from '../utils/image';
 import { FormattedMessage } from './FormattedMessage';
@@ -39,7 +40,6 @@ interface ChatViewProps {
   session: ChatSession | null;
   activeGem: CustomGem;
   onUpdateMessages: (messages: ChatMessage[], firstPrompt?: string) => void;
-  onUsageUpdate?: (usage?: UsageUpdate) => void;
   onOpenWhiskWithImage: (image: ImageAttachment) => void;
   onOpenFlowWithImage: (image: ImageAttachment) => void;
   onOpenLightbox: (item: LightboxItem) => void;
@@ -60,13 +60,14 @@ export function ChatView({
   realismMode, cameraPreset, seedInput, lockSeed,
   onChangeChatModel, onChangeImageModel, onChangeResolution, onChangeAspectRatio,
   onChangeRealismMode, onChangeCameraPreset, onChangeSeedInput, onChangeLockSeed,
-  session, activeGem, onUpdateMessages, onUsageUpdate, onOpenWhiskWithImage, onOpenFlowWithImage,
+  session, activeGem, onUpdateMessages, onOpenWhiskWithImage, onOpenFlowWithImage,
   onOpenLightbox, onSwitchToWhisk, onSwitchToFlow, darkMode, isDesktopView = false,
 }: ChatViewProps) {
   const [input, setInput] = useState('');
   const [attachments, setAttachments] = useState<ImageAttachment[]>([]);
   const [isImageGenMode, setIsImageGenMode] = useState(false);
-  const [showStudioBar, setShowStudioBar] = useState(false);
+  const [topMenuOpen, setTopMenuOpen] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
   const [variations, setVariations] = useState<1 | 2>(1);
   const [lockRefImage, setLockRefImage] = useState(true);
   const [isSending, setIsSending] = useState(false);
@@ -81,15 +82,64 @@ export function ChatView({
 
   const fileRef = useRef<HTMLInputElement>(null);
   const editFileRef = useRef<HTMLInputElement>(null);
+  const mainTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const editTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const topMenuRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   const messages = session?.messages ?? [];
   const firstName = user?.displayName?.split(' ')[0] || 'Creator';
 
+  const currentUnifiedModel = isImageGenMode ? imageModel : chatModel;
+  const currentModelObj = UNIFIED_MODELS.find((m) => m.id === currentUnifiedModel) || UNIFIED_MODELS[0];
+
+  const adjustHeight = (el: HTMLTextAreaElement | null, maxPx: number) => {
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, maxPx)}px`;
+  };
+
+  useEffect(() => {
+    adjustHeight(mainTextareaRef.current, 220);
+  }, [input]);
+
+  useEffect(() => {
+    adjustHeight(editTextareaRef.current, 260);
+  }, [editDraftText, editingMsgId]);
+
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length, isSending]);
+
+  useEffect(() => {
+    if (!topMenuOpen) return;
+    const onOutside = (e: MouseEvent | TouchEvent) => {
+      if (topMenuRef.current && !topMenuRef.current.contains(e.target as Node)) {
+        setTopMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onOutside);
+    document.addEventListener('touchstart', onOutside);
+    return () => {
+      document.removeEventListener('mousedown', onOutside);
+      document.removeEventListener('touchstart', onOutside);
+    };
+  }, [topMenuOpen]);
+
+  const handleSelectUnifiedModel = (modelId: string) => {
+    if (modelId === 'auto') {
+      onChangeChatModel('auto');
+      onChangeImageModel('auto');
+      setIsImageGenMode(false);
+    } else if (isImageModelId(modelId)) {
+      onChangeImageModel(modelId);
+      setIsImageGenMode(true);
+    } else {
+      onChangeChatModel(modelId);
+      setIsImageGenMode(false);
+    }
+  };
 
   const handleAttach = async (e: React.ChangeEvent<HTMLInputElement>, isEdit = false) => {
     const files = Array.from(e.target.files || []);
@@ -170,7 +220,6 @@ export function ChatView({
             })
           )
         );
-        results.forEach((r) => onUsageUpdate?.(r.usage));
         const allImages = results.flatMap((r) => r.images);
         const primarySeed = results[0]?.seed;
         if (primarySeed !== undefined && !lockSeed) onChangeSeedInput(String(primarySeed));
@@ -182,7 +231,6 @@ export function ChatView({
             images: allImages,
             seedUsed: primarySeed,
             modelUsed: results[0]?.modelUsed || imageModel,
-            usageLabel: results[0]?.usage?.costLabel,
             resolutionTier,
             aspectRatio,
           },
@@ -195,7 +243,6 @@ export function ChatView({
           signal: controller.signal,
           onChunk: (partial) => onUpdateMessages([...baseMessages, { ...initialModelMsg, text: partial }]),
         });
-        onUsageUpdate?.(result.usage);
         if (result.seed !== undefined && !lockSeed) onChangeSeedInput(String(result.seed));
         onUpdateMessages([
           ...baseMessages,
@@ -205,7 +252,6 @@ export function ChatView({
             images: result.images,
             seedUsed: result.seed,
             modelUsed: result.modelUsed || chatModel,
-            usageLabel: result.usage?.costLabel,
             resolutionTier: result.images?.length ? resolutionTier : undefined,
             aspectRatio: result.images?.length ? aspectRatio : undefined,
           },
@@ -232,6 +278,7 @@ export function ChatView({
     const currentAttachments = [...attachments];
     if (!overridePrompt) setInput('');
     setAttachments([]);
+    setToolsOpen(false);
     await executePrompt({ historyPrefix: messages, promptText: text, promptImages: currentAttachments, useImageGen });
   };
 
@@ -294,45 +341,83 @@ export function ChatView({
 
   return (
     <div className="flex-1 flex flex-col min-h-0">
-      <div className="px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          {isImageGenMode ? (
-            <select
-              value={imageModel}
-              onChange={(e) => onChangeImageModel(e.target.value)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-medium outline-none cursor-pointer max-w-[260px] ${darkMode ? 'bg-[#1E1F20] text-[#8AB4F8] border border-[#8AB4F8]/40' : 'bg-blue-50 text-blue-900 border border-blue-200'}`}
-            >
-              {IMAGE_MODELS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
-            </select>
-          ) : (
-            <select
-              value={chatModel}
-              onChange={(e) => onChangeChatModel(e.target.value)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-medium outline-none cursor-pointer max-w-[260px] ${darkMode ? 'bg-[#1E1F20] text-zinc-200 border border-[#333537]' : 'bg-zinc-100 text-zinc-800 border border-zinc-200'}`}
-            >
-              {CHAT_MODELS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
-            </select>
-          )}
-          {activeGem.id !== 'default' && (
-            <span className="px-2.5 py-1 rounded-full text-[11px] bg-[#8AB4F8]/15 text-[#8AB4F8] border border-[#8AB4F8]/30">{activeGem.name}</span>
-          )}
-        </div>
+      {/* CLEAN SINGLE HIDDEN ICON MENU FOR MODELS + WHISK + FLOW */}
+      <div className="px-4 sm:px-6 pt-2 pb-1 flex items-center justify-between gap-2 relative" ref={topMenuRef}>
+        <button
+          onClick={() => setTopMenuOpen((o) => !o)}
+          className={`px-3 py-1.5 rounded-full text-xs font-medium border flex items-center gap-2 transition ${
+            darkMode
+              ? 'bg-[#1E1F20] border-[#333537] hover:border-[#8AB4F8]/50 text-zinc-200'
+              : 'bg-zinc-100 border-zinc-200 hover:border-blue-400 text-zinc-800'
+          }`}
+        >
+          <LayoutGrid className="w-3.5 h-3.5 text-[#8AB4F8]" />
+          <span className="truncate max-w-[180px]">
+            {currentModelObj.id === 'auto' ? 'Auto' : currentModelObj.label.replace(/^(Chat|Image)\s*•\s*/, '')}
+          </span>
+          <ChevronDown className={`w-3.5 h-3.5 opacity-70 transition-transform ${topMenuOpen ? 'rotate-180' : ''}`} />
+        </button>
 
-        <div className="flex items-center gap-1.5">
-          {messages.length > 0 && (
-            <button onClick={handleExportChat} title="Export Chat" className="px-2.5 py-1.5 rounded-full text-xs border border-[#333537] text-zinc-400 hover:text-white flex items-center gap-1">
-              <FileText className="w-3.5 h-3.5" /> Export
-            </button>
-          )}
-          <button onClick={onSwitchToWhisk} className="px-2.5 py-1.5 rounded-full text-xs font-medium bg-purple-500/15 text-purple-300 border border-purple-500/30 hover:bg-purple-500/25 flex items-center gap-1 transition">
-            <Layers className="w-3.5 h-3.5" /> Whisk
-          </button>
-          <button onClick={onSwitchToFlow} className="px-2.5 py-1.5 rounded-full text-xs font-medium bg-teal-500/15 text-teal-300 border border-teal-500/30 hover:bg-teal-500/25 flex items-center gap-1 transition">
-            <Film className="w-3.5 h-3.5" /> Flow
-          </button>
-        </div>
+        {activeGem.id !== 'default' && (
+          <span className="px-2.5 py-1 rounded-full text-[11px] bg-[#8AB4F8]/15 text-[#8AB4F8] border border-[#8AB4F8]/30">
+            {activeGem.name}
+          </span>
+        )}
+
+        {topMenuOpen && (
+          <div
+            className={`absolute left-4 sm:left-6 top-11 z-40 w-80 max-w-[calc(100vw-2rem)] rounded-2xl border p-3 shadow-2xl space-y-3 ${
+              darkMode ? 'bg-[#1E1F20] border-[#333537] text-zinc-200' : 'bg-white border-zinc-200 text-zinc-900'
+            }`}
+          >
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                Unified Model List (Auto / Manual)
+              </div>
+              <select
+                value={currentUnifiedModel}
+                onChange={(e) => {
+                  handleSelectUnifiedModel(e.target.value);
+                  setTopMenuOpen(false);
+                }}
+                className={`w-full px-3 py-2 rounded-xl text-xs font-medium border outline-none ${
+                  darkMode ? 'bg-[#131314] border-[#333537] text-zinc-100' : 'bg-zinc-50 border-zinc-300 text-zinc-900'
+                }`}
+              >
+                {UNIFIED_MODELS.map((m) => (
+                  <option key={m.id} value={m.id}>{m.label}</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="pt-2 border-t border-white/10 grid grid-cols-2 gap-2">
+              <button
+                onClick={() => { setTopMenuOpen(false); onSwitchToWhisk(); }}
+                className="px-3 py-2 rounded-xl text-xs font-medium bg-purple-500/15 text-purple-300 border border-purple-500/30 hover:bg-purple-500/25 flex items-center justify-center gap-1.5"
+              >
+                <Layers className="w-3.5 h-3.5" /> Whisk Studio
+              </button>
+              <button
+                onClick={() => { setTopMenuOpen(false); onSwitchToFlow(); }}
+                className="px-3 py-2 rounded-xl text-xs font-medium bg-teal-500/15 text-teal-300 border border-teal-500/30 hover:bg-teal-500/25 flex items-center justify-center gap-1.5"
+              >
+                <Film className="w-3.5 h-3.5" /> Flow Studio
+              </button>
+            </div>
+
+            {messages.length > 0 && (
+              <button
+                onClick={() => { setTopMenuOpen(false); handleExportChat(); }}
+                className="w-full px-3 py-2 rounded-xl text-xs border border-[#333537] text-zinc-300 hover:bg-white/5 flex items-center justify-center gap-1.5"
+              >
+                <FileText className="w-3.5 h-3.5" /> Export Conversation
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
+      {/* CHAT FEED */}
       <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4">
         <div className="max-w-3xl mx-auto">
           {messages.length === 0 ? (
@@ -340,7 +425,7 @@ export function ChatView({
               <div>
                 <h1 className="text-4xl sm:text-5xl font-semibold tracking-tight"><span className="gemini-gradient-text">Hello, {firstName}</span></h1>
                 <p className="text-base sm:text-lg text-zinc-400 mt-2">
-                  Gemini + Groq + Cloudflare + Pollinations — Auto-Fallback Ready.
+                  Ask anything, generate real-life photos, or direct videos — Auto-Switch ready.
                 </p>
               </div>
               <div className={`grid gap-3 ${isDesktopView ? 'grid-cols-4' : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'}`}>
@@ -368,9 +453,9 @@ export function ChatView({
                     {msg.role === 'model' && (
                       <div className="w-8 h-8 rounded-full bg-[#1E1F20] border border-[#333537] flex items-center justify-center shrink-0 mt-1"><TriFlowLogo className="w-6 h-6" /></div>
                     )}
-                    <div className={`max-w-[88%] space-y-2 ${msg.role === 'user' ? 'items-end flex flex-col' : ''}`}>
+                    <div className={`${isEditing ? 'w-full' : 'max-w-[88%]'} space-y-2 ${msg.role === 'user' && !isEditing ? 'items-end flex flex-col' : ''}`}>
                       {isEditing ? (
-                        <div className={`w-full min-w-[260px] sm:min-w-[420px] rounded-3xl border p-3 space-y-3 ${darkMode ? 'bg-[#1E1F20] border-[#8AB4F8]' : 'bg-zinc-100 border-blue-500'}`}>
+                        <div className={`w-full rounded-3xl border p-4 space-y-3 shadow-lg ${darkMode ? 'bg-[#1E1F20] border-[#8AB4F8]' : 'bg-zinc-100 border-blue-500'}`}>
                           {editDraftImages.length > 0 && (
                             <div className="flex flex-wrap gap-2">
                               {editDraftImages.map((img, i) => (
@@ -381,11 +466,18 @@ export function ChatView({
                               ))}
                             </div>
                           )}
-                          <textarea rows={3} autoFocus value={editDraftText} onChange={(e) => setEditDraftText(e.target.value)} className="w-full bg-transparent text-sm outline-none resize-none" />
-                          <div className="flex items-center justify-between gap-2">
-                            <button onClick={() => editFileRef.current?.click()} className="px-2.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs flex items-center gap-1"><ImagePlus className="w-3.5 h-3.5" /> Image</button>
+                          <textarea
+                            ref={editTextareaRef}
+                            rows={2}
+                            autoFocus
+                            value={editDraftText}
+                            onChange={(e) => setEditDraftText(e.target.value)}
+                            className="w-full bg-transparent text-sm leading-relaxed outline-none resize-none overflow-y-auto max-h-[260px]"
+                          />
+                          <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/10">
+                            <button onClick={() => editFileRef.current?.click()} className="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs flex items-center gap-1"><ImagePlus className="w-3.5 h-3.5" /> Image</button>
                             <div className="flex items-center gap-2">
-                              <button onClick={() => setEditingMsgId(null)} className="px-3 py-1.5 rounded-full text-xs text-zinc-400">Cancel</button>
+                              <button onClick={() => setEditingMsgId(null)} className="px-3.5 py-1.5 rounded-full text-xs text-zinc-400 hover:text-white">Cancel</button>
                               <button onClick={() => submitEditedMessage(idx)} className="px-4 py-1.5 rounded-full bg-[#8AB4F8] text-zinc-950 text-xs font-semibold">Update</button>
                             </div>
                           </div>
@@ -416,7 +508,7 @@ export function ChatView({
                                           <Film className="w-3 h-3" /> Flow
                                         </button>
                                         {msg.seedUsed !== undefined && (
-                                          <button onClick={() => { onChangeSeedInput(String(msg.seedUsed)); onChangeLockSeed(true); setShowStudioBar(true); }} className="px-2 py-1 rounded-full bg-blue-500/20 text-[10px] text-blue-200 flex items-center gap-1">
+                                          <button onClick={() => { onChangeSeedInput(String(msg.seedUsed)); onChangeLockSeed(true); setToolsOpen(true); }} className="px-2 py-1 rounded-full bg-blue-500/20 text-[10px] text-blue-200 flex items-center gap-1">
                                             <Lock className="w-2.5 h-2.5" /> {msg.seedUsed}
                                           </button>
                                         )}
@@ -442,12 +534,7 @@ export function ChatView({
                                 <button onClick={() => handleCopy(msg.id, msg.text)} className="p-1.5 rounded-full hover:bg-white/10 hover:text-white transition">{copiedId === msg.id ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}</button>
                                 <button onClick={() => handleRegenerateResponse(idx)} disabled={isSending} className="p-1.5 rounded-full hover:bg-white/10 hover:text-white transition disabled:opacity-40"><RotateCcw className="w-3.5 h-3.5" /></button>
                                 <button onClick={() => handleSpeak(msg.text)} className="p-1.5 rounded-full hover:bg-white/10 hover:text-white transition"><Volume2 className="w-3.5 h-3.5" /></button>
-                                {msg.modelUsed && <span className="text-[10px] text-zinc-400 truncate max-w-[160px]">{msg.modelUsed}</span>}
-                                {msg.usageLabel && (
-                                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-[10px] text-emerald-300">
-                                    {msg.usageLabel}
-                                  </span>
-                                )}
+                                {msg.modelUsed && <span className="text-[10px] text-zinc-500 truncate max-w-[180px]">{msg.modelUsed}</span>}
                               </>
                             )}
                           </div>
@@ -463,6 +550,7 @@ export function ChatView({
         </div>
       </div>
 
+      {/* CLEAN GEMINI-STYLE AUTO-EXPANDING COMPOSER + HIDDEN SETTINGS ICON */}
       <div className="px-4 sm:px-6 safe-bottom pt-2">
         <div className="max-w-3xl mx-auto">
           <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" multiple className="hidden" onChange={(e) => handleAttach(e, false)} />
@@ -481,49 +569,93 @@ export function ChatView({
               </div>
             )}
 
-            {(showStudioBar || isImageGenMode) && (
-              <div className="flex flex-wrap items-center gap-1.5 pb-2.5 mb-2 border-b border-white/10">
-                <select value={realismMode} onChange={(e) => onChangeRealismMode(e.target.value as RealismStyle)} className="px-2.5 py-1 rounded-full text-[11px] bg-[#131314] border border-blue-500/40 text-blue-200 outline-none">
-                  {REALISM_MODES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
-                </select>
-                <select value={cameraPreset} onChange={(e) => onChangeCameraPreset(e.target.value)} className="px-2.5 py-1 rounded-full text-[11px] bg-[#131314] border border-[#333537] outline-none">
-                  {CAMERA_PRESETS.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
-                </select>
-                <select value={resolutionTier} onChange={(e) => onChangeResolution(e.target.value as ResolutionTier)} className="px-2.5 py-1 rounded-full text-[11px] bg-[#131314] border border-purple-500/40 text-purple-200 font-semibold outline-none">
-                  {RESOLUTION_TIERS.map((t) => <option key={t} value={t}>{t}</option>)}
-                </select>
-                <select value={aspectRatio} onChange={(e) => onChangeAspectRatio(e.target.value as AspectRatio)} className="px-2.5 py-1 rounded-full text-[11px] bg-[#131314] border border-[#333537] outline-none">
-                  {ASPECT_RATIOS.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
-                </select>
-                {isImageGenMode && (
-                  <button onClick={() => setVariations((v) => (v === 1 ? 2 : 1))} className="px-2.5 py-1 rounded-full text-[11px] bg-[#131314] border border-[#333537] text-emerald-300">
+            {/* HIDDEN DRAWER WITH ALL CAMERA, ENGINE, RATIO, SEED & CREATE CONTROLS */}
+            {toolsOpen && (
+              <div className="pb-2.5 mb-2.5 border-b border-white/10 space-y-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    onClick={() => setIsImageGenMode((v) => !v)}
+                    className={`px-3 py-1 rounded-full text-[11px] font-medium flex items-center gap-1.5 border ${isImageGenMode ? 'bg-[#8AB4F8]/20 text-[#8AB4F8] border-[#8AB4F8]/50' : 'bg-[#131314] border-[#333537] text-zinc-300'}`}
+                  >
+                    <Wand2 className="w-3 h-3" /> {isImageGenMode ? 'Image Mode: ON' : 'Image Mode'}
+                  </button>
+                  <button
+                    onClick={handleEnhanceInput}
+                    disabled={enhancing || !input.trim()}
+                    className="px-3 py-1 rounded-full text-[11px] bg-[#131314] border border-purple-500/35 text-purple-300 flex items-center gap-1 disabled:opacity-40"
+                  >
+                    <Sparkles className={`w-3 h-3 ${enhancing ? 'animate-spin' : ''}`} /> Enhance
+                  </button>
+                  <button
+                    onClick={() => setVoiceLang((l) => (l === 'bn-BD' ? 'en-US' : 'bn-BD'))}
+                    className="px-2.5 py-1 rounded-full text-[11px] bg-[#131314] border border-[#333537] text-zinc-300"
+                  >
+                    Mic: {voiceLang === 'bn-BD' ? 'BN' : 'EN'}
+                  </button>
+                  <button
+                    onClick={() => setVariations((v) => (v === 1 ? 2 : 1))}
+                    className="px-2.5 py-1 rounded-full text-[11px] bg-[#131314] border border-[#333537] text-emerald-300"
+                  >
                     {variations}x Pic
                   </button>
-                )}
-                <div className="flex items-center gap-1 bg-[#131314] border border-[#333537] rounded-full px-2.5 py-1">
-                  <span className="text-[10px] text-zinc-400">Seed</span>
-                  <input type="number" value={seedInput} onChange={(e) => onChangeSeedInput(e.target.value)} placeholder="Auto" className="w-16 bg-transparent text-[11px] outline-none" />
-                  <button onClick={() => onChangeSeedInput(String(Math.floor(Math.random() * 99999999)))} className="text-zinc-400 hover:text-white"><Dices className="w-3 h-3" /></button>
-                  <button onClick={() => onChangeLockSeed(!lockSeed)} className={lockSeed ? 'text-[#8AB4F8]' : 'text-zinc-500'}>{lockSeed ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}</button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <select value={realismMode} onChange={(e) => onChangeRealismMode(e.target.value as RealismStyle)} className="px-2.5 py-1 rounded-full text-[11px] bg-[#131314] border border-blue-500/40 text-blue-200 outline-none">
+                    {REALISM_MODES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
+                  </select>
+                  <select value={cameraPreset} onChange={(e) => onChangeCameraPreset(e.target.value)} className="px-2.5 py-1 rounded-full text-[11px] bg-[#131314] border border-[#333537] outline-none">
+                    {CAMERA_PRESETS.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+                  </select>
+                  <select value={resolutionTier} onChange={(e) => onChangeResolution(e.target.value as ResolutionTier)} className="px-2.5 py-1 rounded-full text-[11px] bg-[#131314] border border-purple-500/40 text-purple-200 font-semibold outline-none">
+                    {RESOLUTION_TIERS.map((t) => <option key={t} value={t}>{t}</option>)}
+                  </select>
+                  <select value={aspectRatio} onChange={(e) => onChangeAspectRatio(e.target.value as AspectRatio)} className="px-2.5 py-1 rounded-full text-[11px] bg-[#131314] border border-[#333537] outline-none">
+                    {ASPECT_RATIOS.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
+                  </select>
+                  <div className="flex items-center gap-1 bg-[#131314] border border-[#333537] rounded-full px-2.5 py-1">
+                    <span className="text-[10px] text-zinc-400">Seed</span>
+                    <input type="number" value={seedInput} onChange={(e) => onChangeSeedInput(e.target.value)} placeholder="Auto" className="w-16 bg-transparent text-[11px] outline-none" />
+                    <button onClick={() => onChangeSeedInput(String(Math.floor(Math.random() * 99999999)))} className="text-zinc-400 hover:text-white"><Dices className="w-3 h-3" /></button>
+                    <button onClick={() => onChangeLockSeed(!lockSeed)} className={lockSeed ? 'text-[#8AB4F8]' : 'text-zinc-500'}>{lockSeed ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}</button>
+                  </div>
                 </div>
               </div>
             )}
 
+            {/* GEMINI-STYLE AUTO-GROWING TEXTAREA BOARD */}
             <textarea
-              rows={1} value={input} onChange={(e) => setInput(e.target.value)}
+              ref={mainTextareaRef}
+              rows={1}
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSend(); } }}
-              placeholder={isImageGenMode ? 'Describe the real person & scene exactly as you want...' : 'Ask TriFlow AI anything or request an image...'}
-              className="w-full bg-transparent px-2 py-1 text-sm outline-none resize-none placeholder:text-zinc-500 max-h-40"
+              placeholder={isImageGenMode ? 'Describe the real photo you want...' : 'Ask TriFlow AI...'}
+              className="w-full bg-transparent px-2 py-1.5 text-sm leading-relaxed outline-none resize-none overflow-y-auto placeholder:text-zinc-500 max-h-[220px]"
             />
 
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
-              <div className="flex flex-wrap items-center gap-1">
-                <button onClick={() => fileRef.current?.click()} className="p-2 rounded-full hover:bg-white/10 text-zinc-400 hover:text-white" title="Attach image"><ImagePlus className="w-4 h-4" /></button>
-                <button onClick={handleVoiceInput} className={`p-2 rounded-full transition ${listening ? 'bg-red-500/20 text-red-400 animate-pulse' : 'hover:bg-white/10 text-zinc-400 hover:text-white'}`} title="Voice input"><Mic className="w-4 h-4" /></button>
-                <button onClick={() => setVoiceLang((l) => (l === 'bn-BD' ? 'en-US' : 'bn-BD'))} className="px-2 py-1 rounded-full text-[10px] border border-[#333537] text-zinc-400 hover:text-white">{voiceLang === 'bn-BD' ? 'BN' : 'EN'}</button>
-                <button onClick={handleEnhanceInput} disabled={enhancing || !input.trim()} className="px-2.5 py-1.5 rounded-full text-xs text-purple-300 hover:bg-purple-500/15 flex items-center gap-1 disabled:opacity-35"><Sparkles className={`w-3.5 h-3.5 ${enhancing ? 'animate-spin' : ''}`} /> Enhance</button>
-                <button onClick={() => setShowStudioBar((s) => !s)} className={`px-2.5 py-1.5 rounded-full text-xs flex items-center gap-1 border ${showStudioBar ? 'bg-white/10 border-white/20 text-white' : 'border-transparent text-zinc-400'}`}><Sliders className="w-3.5 h-3.5" /> Pro</button>
-                <button onClick={() => setIsImageGenMode((v) => !v)} className={`px-3 py-1.5 rounded-full text-xs font-medium flex items-center gap-1.5 border ${isImageGenMode ? 'bg-[#8AB4F8]/20 text-[#8AB4F8] border-[#8AB4F8]/50' : 'border-transparent hover:bg-white/10 text-zinc-400'}`}><Wand2 className="w-3.5 h-3.5" /> Create</button>
+            {/* MINIMAL CLEAN ACTION BAR */}
+            <div className="flex items-center justify-between gap-2 pt-2">
+              <div className="flex items-center gap-1">
+                <button onClick={() => fileRef.current?.click()} className="p-2 rounded-full hover:bg-white/10 text-zinc-400 hover:text-white" title="Attach image">
+                  <ImagePlus className="w-4 h-4" />
+                </button>
+                <button onClick={handleVoiceInput} className={`p-2 rounded-full transition ${listening ? 'bg-red-500/20 text-red-400 animate-pulse' : 'hover:bg-white/10 text-zinc-400 hover:text-white'}`} title="Voice input">
+                  <Mic className="w-4 h-4" />
+                </button>
+                <button
+                  onClick={() => setToolsOpen((s) => !s)}
+                  className={`p-2 rounded-full transition relative ${toolsOpen || isImageGenMode ? 'bg-[#8AB4F8]/20 text-[#8AB4F8]' : 'hover:bg-white/10 text-zinc-400 hover:text-white'}`}
+                  title="Camera, Studio & AI Tools"
+                >
+                  <SlidersHorizontal className="w-4 h-4" />
+                  {isImageGenMode && <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[#8AB4F8]" />}
+                </button>
+                {isImageGenMode && (
+                  <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#8AB4F8]/15 text-[#8AB4F8] font-medium">
+                    Photo Mode
+                  </span>
+                )}
               </div>
 
               {isSending ? (
