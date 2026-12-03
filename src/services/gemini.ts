@@ -488,6 +488,7 @@ export async function startFlowVideo(params: {
   durationSec: number;
   resolution: '720p' | '1080p';
   cameraMotion: FlowCameraMotion;
+  identityLockMode?: IdentityLockMode;
   refImages?: ImageAttachment[];
   previousInteractionId?: string;
 }): Promise<{
@@ -508,6 +509,7 @@ export async function startFlowVideo(params: {
       durationSec: params.durationSec,
       resolution: params.resolution,
       cameraMotion: params.cameraMotion,
+      identityLockMode: params.identityLockMode,
       refImages: params.refImages?.map((r) => ({ mimeType: r.mimeType, data: r.data })),
       previousInteractionId: params.previousInteractionId,
     },
