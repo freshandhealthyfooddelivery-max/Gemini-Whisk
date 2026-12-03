@@ -9,11 +9,11 @@ import {
   loadChatSessionsFromCloud, loadWhiskFromCloud,
   syncChatSessionToCloud, syncWhiskGenerationToCloud,
 } from './lib/backup';
-import { BUILTIN_GEMS, fetchUsageSnapshot } from './services/gemini';
+import { BUILTIN_GEMS } from './services/gemini';
 import { downloadImage } from './utils/image';
 import {
   AppMode, AspectRatio, ChatMessage, ChatSession, CustomGem, FlowGeneration,
-  ImageAttachment, RealismStyle, ResolutionTier, UsageLedger, UsageUpdate, WhiskGeneration,
+  ImageAttachment, RealismStyle, ResolutionTier, WhiskGeneration,
 } from './types';
 import { Sidebar } from './components/Sidebar';
 import { ChatView } from './components/ChatView';
@@ -22,55 +22,6 @@ import { FlowStudio } from './components/FlowStudio';
 import { SettingsModal } from './components/SettingsModal';
 import { ImageLightbox, LightboxItem } from './components/ImageLightbox';
 import { TriFlowLogo } from './components/TriFlowLogo';
-import { UsageBar } from './components/UsageBar';
-
-function utcToday(): string {
-  return new Date().toISOString().slice(0, 10);
-}
-
-function loadInitialLedger(): UsageLedger {
-  const today = utcToday();
-  const base: UsageLedger = {
-    cfUtcDate: today,
-    cfUsedNeurons: 0,
-    cfDailyLimit: 10000,
-    cfLastDelta: null,
-    pollinationsBalance: null,
-    pollinationsLastDelta: null,
-    geminiUtcDate: today,
-    geminiUsedTokens: 0,
-    geminiRequests: 0,
-    geminiLastTokens: null,
-    groqRemainingReq: null,
-    groqRemainingTokens: null,
-    openrouterRemainingReq: null,
-    openrouterLimitReq: null,
-    lastEventLabel: null,
-  };
-
-  try {
-    const raw = localStorage.getItem('triflow_usage_ledger');
-    if (!raw) return base;
-    const saved = JSON.parse(raw) as Partial<UsageLedger>;
-    const cfSameDay = saved.cfUtcDate === today;
-    const gemSameDay = saved.geminiUtcDate === today;
-    return {
-      ...base,
-      ...saved,
-      cfUtcDate: today,
-      cfUsedNeurons: cfSameDay ? saved.cfUsedNeurons || 0 : 0,
-      cfLastDelta: cfSameDay ? saved.cfLastDelta ?? null : null,
-      geminiUtcDate: today,
-      geminiUsedTokens: gemSameDay ? saved.geminiUsedTokens || 0 : 0,
-      geminiRequests: gemSameDay ? saved.geminiRequests || 0 : 0,
-      geminiLastTokens: gemSameDay ? saved.geminiLastTokens ?? null : null,
-      openrouterRemainingReq: null,
-      openrouterLimitReq: null,
-    };
-  } catch {
-    return base;
-  }
-}
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -100,9 +51,6 @@ export default function App() {
   const [seedInput, setSeedInput] = useState('');
   const [lockSeed, setLockSeed] = useState(false);
 
-  const [usageLedger, setUsageLedger] = useState<UsageLedger>(loadInitialLedger);
-  const [refreshingUsage, setRefreshingUsage] = useState(false);
-
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [whiskHistory, setWhiskHistory] = useState<WhiskGeneration[]>([]);
@@ -116,81 +64,6 @@ export default function App() {
 
   const isDesktopView = viewMode === 'desktop';
   const desktopZoom = isDesktopView && viewportWidth < 900 ? Math.max(0.42, Number((viewportWidth / 960).toFixed(2))) : 1;
-
-  const applyUsageUpdate = (u?: UsageUpdate) => {
-    if (!u) return;
-    const today = utcToday();
-    setUsageLedger((prev) => {
-      const cfBase = prev.cfUtcDate === today ? prev.cfUsedNeurons : 0;
-      const gemTokBase = prev.geminiUtcDate === today ? prev.geminiUsedTokens : 0;
-      const gemReqBase = prev.geminiUtcDate === today ? prev.geminiRequests : 0;
-
-      const next: UsageLedger = {
-        ...prev,
-        cfUtcDate: today,
-        cfUsedNeurons: u.cfNeuronsSpent ? cfBase + u.cfNeuronsSpent : cfBase,
-        cfLastDelta: u.cfNeuronsSpent ?? prev.cfLastDelta,
-        pollinationsBalance:
-          u.pollinationsBalance !== undefined && u.pollinationsBalance !== null
-            ? u.pollinationsBalance
-            : prev.pollinationsBalance,
-        pollinationsLastDelta:
-          u.pollinationsDelta !== undefined && u.pollinationsDelta !== null
-            ? u.pollinationsDelta
-            : prev.pollinationsLastDelta,
-        geminiUtcDate: today,
-        geminiUsedTokens:
-          u.geminiTokensSpent !== undefined ? gemTokBase + u.geminiTokensSpent : gemTokBase,
-        geminiRequests:
-          u.geminiTokensSpent !== undefined ? gemReqBase + 1 : gemReqBase,
-        geminiLastTokens: u.geminiTokensSpent ?? prev.geminiLastTokens,
-        groqRemainingReq:
-          u.groqRemainingReq !== undefined && u.groqRemainingReq !== null
-            ? u.groqRemainingReq
-            : prev.groqRemainingReq,
-        groqRemainingTokens:
-          u.groqRemainingTokens !== undefined && u.groqRemainingTokens !== null
-            ? u.groqRemainingTokens
-            : prev.groqRemainingTokens,
-        lastEventLabel: `${u.model} (${u.costLabel})`,
-      };
-      try {
-        localStorage.setItem('triflow_usage_ledger', JSON.stringify(next));
-      } catch {
-        // ignore storage limits
-      }
-      return next;
-    });
-  };
-
-  const handleRefreshUsage = async () => {
-    setRefreshingUsage(true);
-    try {
-      const snap = await fetchUsageSnapshot(apiKey);
-      setUsageLedger((prev) => {
-        const next: UsageLedger = {
-          ...prev,
-          pollinationsBalance:
-            snap.pollinationsBalance !== null ? snap.pollinationsBalance : prev.pollinationsBalance,
-        };
-        try {
-          localStorage.setItem('triflow_usage_ledger', JSON.stringify(next));
-        } catch {
-          // ignore
-        }
-        return next;
-      });
-    } catch {
-      // ignore snapshot network error
-    } finally {
-      setRefreshingUsage(false);
-    }
-  };
-
-  useEffect(() => {
-    handleRefreshUsage();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   useEffect(() => {
     const onResize = () => setViewportWidth(window.innerWidth);
@@ -430,13 +303,6 @@ export default function App() {
           </div>
         </header>
 
-        <UsageBar
-          ledger={usageLedger}
-          refreshing={refreshingUsage}
-          onRefresh={handleRefreshUsage}
-          darkMode={darkMode}
-        />
-
         {mode === 'chat' && (
           <ChatView
             user={user} apiKey={apiKey} chatModel={chatModel} imageModel={imageModel}
@@ -448,7 +314,6 @@ export default function App() {
             onChangeSeedInput={setSeedInput} onChangeLockSeed={setLockSeed}
             session={activeSession} activeGem={activeGem}
             onUpdateMessages={handleUpdateMessages}
-            onUsageUpdate={applyUsageUpdate}
             onOpenWhiskWithImage={(img) => { setIncomingWhiskImage(img); setMode('whisk'); }}
             onOpenFlowWithImage={(img) => { setIncomingFlowImage(img); setMode('flow'); }}
             onOpenLightbox={setLightboxItem}
@@ -467,7 +332,6 @@ export default function App() {
             onChangeAspectRatio={setAspectRatio} onChangeRealismMode={setRealismMode}
             onChangeCameraPreset={setCameraPreset} onChangeSeedInput={setSeedInput} onChangeLockSeed={setLockSeed}
             history={whiskHistory} onSaveGeneration={handleSaveWhiskGeneration} onDeleteGeneration={handleDeleteWhiskGeneration}
-            onUsageUpdate={applyUsageUpdate}
             incomingImage={incomingWhiskImage} onClearIncomingImage={() => setIncomingWhiskImage(null)}
             onSendToFlow={(img) => { setIncomingFlowImage(img); setMode('flow'); }}
             onOpenLightbox={setLightboxItem} darkMode={darkMode} isDesktopView={isDesktopView}
@@ -480,7 +344,6 @@ export default function App() {
             history={flowHistory}
             onSaveGeneration={(g) => setFlowHistory((prev) => [g, ...prev].slice(0, 20))}
             onDeleteGeneration={(id) => setFlowHistory((prev) => prev.filter((f) => f.id !== id))}
-            onUsageUpdate={applyUsageUpdate}
             incomingImage={incomingFlowImage}
             onClearIncomingImage={() => setIncomingFlowImage(null)}
             darkMode={darkMode}
