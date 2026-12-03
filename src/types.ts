@@ -4,9 +4,21 @@ export type ResolutionTier = 'HD' | 'FHD' | 'UHD' | '2K' | '4K' | '8K';
 export type RealismStyle = 'candid' | 'photo' | 'cinematic' | 'anime' | '3d' | 'art' | 'none';
 export type WhiskCategory = 'subject' | 'scene' | 'style';
 export type GemId = string;
+export type IdentityLockMode = 'face-only' | 'full-person' | 'loose';
 
 export type FlowModeType = 'text-to-video' | 'frames-to-video' | 'ingredients';
 export type FlowCameraMotion = 'auto' | 'dolly-in' | 'pan-left' | 'pan-right' | 'orbit' | 'handheld' | 'static';
+
+export interface ProCameraOptions {
+  cameraBody?: string;
+  lightingPreset?: string;
+  shotFraming?: string;
+  colorGrade?: string;
+  guidanceScale?: number;
+  negativePrompt?: string;
+  identityLockMode?: IdentityLockMode;
+  hasPoseDressRef?: boolean;
+}
 
 export interface UsageUpdate {
   provider: 'gemini' | 'cloudflare' | 'pollinations' | 'groq' | 'openrouter';
@@ -119,4 +131,4 @@ export interface FlowGeneration {
   usageLabel?: string;
   interactionId?: string;
   createdAt: number;
-}
+  }
