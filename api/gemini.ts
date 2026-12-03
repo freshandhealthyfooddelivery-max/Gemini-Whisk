@@ -74,36 +74,92 @@ function toImagenAspect(ratio?: string): string {
   return '1:1';
 }
 
-function buildRealismSuffix(realismMode?: string, cameraPreset?: string, tier?: string): string {
+interface ProPhotoDirectives {
+  realismMode?: string;
+  cameraPreset?: string;
+  cameraBody?: string;
+  lightingPreset?: string;
+  shotFraming?: string;
+  colorGrade?: string;
+  resolutionTier?: string;
+}
+
+function buildProPhotoSuffix(d: ProPhotoDirectives): string {
   const styleMap: Record<string, string> = {
     candid:
-      'raw unedited real-life photograph captured on smartphone or 35mm camera, authentic real human skin with visible pores, subtle natural imperfections, asymmetrical facial details, stray hairs, natural ambient lighting with realistic shadows, real fabric creases, candid documentary realism, zero airbrushing, zero CGI sheen, indistinguishable from an actual real-world photo',
+      'raw unedited real-life photograph, authentic real human skin with visible pores, fine natural imperfections, asymmetrical facial details, stray hairs, real fabric creases, candid documentary realism, zero airbrushing, zero CGI sheen, indistinguishable from a real photograph',
     photo:
-      'authentic unretouched DSLR photograph, natural human skin texture with fine pores and realistic tonal variation, natural eye catchlights, genuine real-world lighting, crisp fabric texture, NOT 3D render, NOT CGI, NOT wax or plastic skin',
+      'authentic unretouched DSLR photograph, natural human skin texture with fine pores, realistic eye catchlights, genuine real-world depth, NOT 3D render, NOT plastic skin',
     cinematic:
-      '35mm motion picture film still shot on ARRI Alexa, Kodak Vision3 subtle grain, natural dramatic lighting, realistic human skin pores and imperfections, authentic depth of field',
-    anime:
-      'high-budget theatrical anime film still, crisp cel shading, expressive lighting, detailed background',
+      '35mm motion picture film still, subtle Kodak Vision3 grain, authentic film depth of field, natural skin texture',
+    anime: 'high-budget theatrical anime film still, crisp cel shading, expressive lighting',
     '3d': 'photorealistic 3D studio octane render, physically based materials, realistic global illumination',
     art: 'museum-grade fine art oil painting, expressive brushwork, rich canvas texture',
     none: '',
   };
 
-  const camMap: Record<string, string> = {
-    portrait85: '85mm f/1.8 natural portrait lens, soft optical background blur, sharp eyes',
-    street35: '35mm documentary street photography, natural candid framing',
-    macro: '100mm macro close-up, fine micro-detail on skin and fabric',
-    drone: 'aerial wide-angle view, crisp natural horizon',
-    golden: 'warm late afternoon natural sunlight, realistic soft shadows',
-    studio: 'soft natural window or studio key light, true skin colors',
-    neon: 'real night street ambient lighting, authentic reflections',
+  const bodyMap: Record<string, string> = {
+    iphone16: 'captured on iPhone 16 Pro main camera, crisp handheld mobile realism',
+    sony_a7rv: 'shot on Sony A7R V full-frame mirrorless camera, extraordinary micro-detail',
+    canon_r5: 'shot on Canon EOS R5, true-to-life natural skin tone reproduction',
+    leica_m11: 'shot on Leica M11 rangefinder, authentic optical character',
+    arri_alexa: 'shot on ARRI Alexa 65 cinema camera, rich dynamic range',
+    portra400: 'shot on analog Kodak Portra 400 35mm film, organic film grain',
     auto: '',
   };
 
-  const tierBoost = tier && tier !== 'HD' ? 'sharp natural focus, realistic micro-detail' : '';
+  const lensMap: Record<string, string> = {
+    wide24: '24mm f/2.8 wide-angle environmental lens',
+    street35: '35mm f/2.0 documentary street lens, natural perspective',
+    natural50: '50mm f/1.4 natural prime lens, true human eye perspective',
+    portrait85: '85mm f/1.4 GM prime portrait lens, creamy optical bokeh, tack sharp eyes',
+    tele135: '135mm f/1.8 telephoto portrait compression, clean subject separation',
+    macro: '100mm f/2.8 macro lens, extreme micro-detail on skin pores and fabric weave',
+    auto: '',
+  };
+
+  const lightMap: Record<string, string> = {
+    daylight: 'natural crisp outdoor daylight with realistic ambient shadows',
+    golden: 'warm golden hour late-afternoon sunlight, soft natural rim light on hair',
+    overcast: 'soft diffused overcast natural shade, even flattering skin illumination',
+    studio: 'professional studio softbox key light with subtle hair rim light',
+    chiaroscuro: 'dramatic low-key directional lighting, deep natural shadows',
+    neon: 'real night street ambient neon reflections and wet pavement glow',
+    flash90s: 'candid direct on-camera flash photography with authentic shadow falloff',
+    auto: '',
+  };
+
+  const frameMap: Record<string, string> = {
+    closeup: 'intimate close-up portrait framing head and shoulders',
+    medium: 'medium waist-up portrait framing showing pose and upper outfit',
+    fullbody: 'full-body head-to-toe shot showing complete posture, stance, and shoes',
+    eyelevel: 'natural eye-level candid framing',
+    lowangle: 'slightly low-angle heroic perspective',
+    ots: 'over-the-shoulder cinematic perspective',
+    drone: 'aerial wide-angle perspective',
+    auto: '',
+  };
+
+  const colorMap: Record<string, string> = {
+    warm_cine: 'warm subtle cinematic color grade',
+    cool_moody: 'cool moody atmospheric color tones',
+    kodak: 'warm analog Kodak film color palette',
+    bw_contrast: 'rich high-contrast monochrome black and white editorial photography',
+    auto: '',
+  };
+
+  const tierBoost =
+    d.resolutionTier && d.resolutionTier !== 'HD'
+      ? 'tack-sharp optical focus, lifelike micro-contrast'
+      : '';
+
   return [
-    styleMap[realismMode || 'candid'] ?? styleMap.candid,
-    camMap[cameraPreset || 'auto'] ?? '',
+    styleMap[d.realismMode || 'candid'] ?? styleMap.candid,
+    bodyMap[d.cameraBody || 'auto'] ?? '',
+    lensMap[d.cameraPreset || 'auto'] ?? '',
+    lightMap[d.lightingPreset || 'auto'] ?? '',
+    frameMap[d.shotFraming || 'auto'] ?? '',
+    colorMap[d.colorGrade || 'auto'] ?? '',
     tierBoost,
   ]
     .filter(Boolean)
@@ -115,14 +171,42 @@ function extractTextFromContents(contents: unknown): string {
   if (!Array.isArray(contents)) return '';
   return contents
     .map((turn: { role?: string; parts?: Part[] }) => {
-      const txt = (turn.parts || [])
-        .filter((p) => p.text)
-        .map((p) => p.text)
-        .join(' ');
+      const txt = (turn.parts || []).filter((p) => p.text).map((p) => p.text).join(' ');
       return txt ? `${turn.role || 'user'}: ${txt}` : '';
     })
     .filter(Boolean)
     .join('\n');
+}
+
+function toOpenAIMessages(contents: unknown, systemInstruction?: string) {
+  const messages: Array<{ role: string; content: unknown }> = [];
+  if (systemInstruction) messages.push({ role: 'system', content: systemInstruction });
+
+  if (Array.isArray(contents)) {
+    contents.slice(-10).forEach((turn: { role?: string; parts?: Part[] }) => {
+      const parts = turn.parts || [];
+      const text = parts.filter((p) => p.text).map((p) => p.text).join('\n').trim();
+      const imgs = parts.filter((p) => p.inlineData?.data);
+      const role = turn.role === 'model' ? 'assistant' : 'user';
+
+      if (imgs.length > 0 && role === 'user') {
+        const contentArr: Array<Record<string, unknown>> = [];
+        if (text) contentArr.push({ type: 'text', text });
+        imgs.slice(0, 3).forEach((img) => {
+          contentArr.push({
+            type: 'image_url',
+            image_url: { url: `data:${img.inlineData!.mimeType || 'image/jpeg'};base64,${img.inlineData!.data}` },
+          });
+        });
+        messages.push({ role, content: contentArr });
+      } else if (text) {
+        messages.push({ role, content: text });
+      }
+    });
+  } else {
+    messages.push({ role: 'user', content: extractTextFromContents(contents) });
+  }
+  return messages;
 }
 
 function detectImageIntent(contents: unknown): string | null {
@@ -131,12 +215,17 @@ function detectImageIntent(contents: unknown): string | null {
   const text = (last?.parts || []).filter((p) => p.text).map((p) => p.text).join(' ').trim();
   if (!text) return null;
 
-  if (/(analyze|describe|explain|read|translate|কি লেখা|বিশ্লেষণ|ব্যাখ্যা|কী আছে)/i.test(text) && !/(বানাও|তৈরি|আঁকো|দাও|create|generate|draw|edit|change)/i.test(text)) {
+  if (
+    /(analyze|describe|explain|read|translate|কি লেখা|বিশ্লেষণ|ব্যাখ্যা|কী আছে)/i.test(text) &&
+    !/(বানাও|তৈরি|আঁকো|দাও|চেঞ্জ|পরাও|create|generate|draw|edit|change|wear|pose)/i.test(text)
+  ) {
     return null;
   }
 
-  const engRegex = /\b(create|generate|make|draw|paint|render|design)\b.*\b(image|photo|pic|picture|portrait|wallpaper|logo|art|man|woman|boy|girl|scene|cat|dog)\b/i;
-  const bnRegex = /(ছবি|ফটো|পিক|পিকচার).*(তৈরি|বানা|বানিয়ে|দাও|আঁক|জেনারেট|করে দাও)|(তৈরি|বানা|বানিয়ে|আঁক|জেনারেট).*(ছবি|ফটো|পিক)/i;
+  const engRegex =
+    /\b(create|generate|make|draw|paint|render|design)\b.*\b(image|photo|pic|picture|portrait|wallpaper|logo|art|man|woman|boy|girl|scene|cat|dog)\b/i;
+  const bnRegex =
+    /(ছবি|ফটো|পিক|পিকচার).*(তৈরি|বানা|বানিয়ে|দাও|আঁক|জেনারেট|করে দাও)|(তৈরি|বানা|বানিয়ে|আঁক|জেনারেট).*(ছবি|ফটো|পিক)/i;
 
   if (engRegex.test(text) || bnRegex.test(text)) return text;
   return null;
@@ -147,6 +236,68 @@ function extractImageTag(text: string): string | null {
   return m ? m[1].trim() : null;
 }
 
+async function callGroqText(
+  contents: unknown,
+  systemInstruction?: string,
+  preferredModel?: string
+): Promise<{ text: string; modelUsed: string } | null> {
+  const apiKey = process.env.GROQ_API_KEY?.trim();
+  if (!apiKey) return null;
+
+  const hasImages =
+    Array.isArray(contents) &&
+    contents.some((t: { parts?: Part[] }) => t.parts?.some((p) => p.inlineData?.data));
+
+  const groqDefaults = hasImages
+    ? ['qwen/qwen3.8-27b', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b']
+    : ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b', 'openai/gpt-oss-safeguard-20b'];
+
+  const cleanPref = preferredModel?.replace(/^groq:/, '');
+  const candidates =
+    cleanPref && !cleanPref.startsWith('auto')
+      ? Array.from(new Set([cleanPref, ...groqDefaults]))
+      : groqDefaults;
+
+  const messages = toOpenAIMessages(contents, systemInstruction);
+
+  for (const model of candidates) {
+    try {
+      const safeMessages = model.includes('qwen')
+        ? messages
+        : messages.map((m) =>
+            Array.isArray(m.content)
+              ? {
+                  ...m,
+                  content:
+                    m.content
+                      .filter((c: { type?: string }) => c.type === 'text')
+                      .map((c: { text?: string }) => c.text)
+                      .join('\n') || 'Describe request',
+                }
+              : m
+          );
+
+      const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ model, messages: safeMessages, max_tokens: 2048 }),
+      });
+      if (!res.ok) continue;
+      const data = (await res.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+      };
+      const text = data.choices?.[0]?.message?.content;
+      if (text) return { text, modelUsed: `Groq (${model.split('/').pop()})` };
+    } catch {
+      // try next Groq model
+    }
+  }
+  return null;
+}
+
 async function callCloudflareText(
   contents: unknown,
   systemInstruction?: string
@@ -155,27 +306,11 @@ async function callCloudflareText(
   const apiToken = process.env.CLOUDFLARE_API_TOKEN?.trim();
   if (!accountId || !apiToken) return null;
 
-  const cfModels = [
-    '@cf/google/gemma-4-26b-a4b-it',
-    '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
-  ];
-
-  const messages: Array<{ role: string; content: string }> = [];
-  if (systemInstruction) messages.push({ role: 'system', content: systemInstruction });
-
-  if (Array.isArray(contents)) {
-    contents.slice(-8).forEach((turn: { role?: string; parts?: Part[] }) => {
-      const txt = (turn.parts || []).filter((p) => p.text).map((p) => p.text).join('\n').trim();
-      if (txt) {
-        messages.push({
-          role: turn.role === 'model' ? 'assistant' : 'user',
-          content: txt,
-        });
-      }
-    });
-  } else {
-    messages.push({ role: 'user', content: extractTextFromContents(contents) });
-  }
+  const cfModels = ['@cf/google/gemma-4-26b-a4b-it', '@cf/meta/llama-3.3-70b-instruct-fp8-fast'];
+  const messages = toOpenAIMessages(contents, systemInstruction).map((m) => ({
+    role: m.role,
+    content: typeof m.content === 'string' ? m.content : extractTextFromContents(contents),
+  }));
 
   for (const model of cfModels) {
     try {
@@ -197,7 +332,7 @@ async function callCloudflareText(
       const text = data.result?.response || data.result?.choices?.[0]?.message?.content;
       if (text) return { text, modelUsed: `Cloudflare (${model.split('/').pop()})` };
     } catch {
-      // try next Cloudflare model
+      // next CF model
     }
   }
   return null;
@@ -209,51 +344,49 @@ async function generateTextWithFallback(
   contents: unknown,
   systemInstruction?: string
 ): Promise<{ text: string; modelUsed: string }> {
-  const defaultChain = ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'];
-  const candidates =
-    primaryModel && primaryModel !== 'auto'
-      ? Array.from(new Set([primaryModel, ...defaultChain]))
-      : defaultChain;
+  const geminiChain = ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'];
+  const choice = primaryModel || 'auto';
+
+  if (choice.startsWith('groq:')) {
+    const g = await callGroqText(contents, systemInstruction, choice);
+    if (g) return g;
+  } else if (choice.startsWith('@cf/')) {
+    const c = await callCloudflareText(contents, systemInstruction);
+    if (c) return c;
+  }
 
   let lastError: unknown;
+  if (ai) {
+    const candidates =
+      choice !== 'auto' && choice.startsWith('gemini-')
+        ? Array.from(new Set([choice, ...geminiChain]))
+        : geminiChain;
 
-  if (ai && !primaryModel.startsWith('@cf/')) {
     for (const model of candidates) {
-      if (model.startsWith('@cf/')) continue;
       try {
         const response = await ai.models.generateContent({
           model,
           contents: contents as never,
           config: systemInstruction ? { systemInstruction } : undefined,
         });
-        if (response.text) return { text: response.text, modelUsed: model };
+        if (response.text) {
+          return { text: response.text, modelUsed: choice === 'auto' ? `Auto → ${model}` : model };
+        }
       } catch (err) {
         lastError = err;
       }
     }
   }
 
-  const cfResult = await callCloudflareText(contents, systemInstruction);
-  if (cfResult) return cfResult;
+  const groqRes = await callGroqText(contents, systemInstruction);
+  if (groqRes) return { text: groqRes.text, modelUsed: `Auto → ${groqRes.modelUsed}` };
 
-  if (ai && primaryModel.startsWith('@cf/')) {
-    for (const model of defaultChain) {
-      try {
-        const response = await ai.models.generateContent({
-          model,
-          contents: contents as never,
-          config: systemInstruction ? { systemInstruction } : undefined,
-        });
-        if (response.text) return { text: response.text, modelUsed: `Auto → ${model}` };
-      } catch (err) {
-        lastError = err;
-      }
-    }
-  }
+  const cfRes = await callCloudflareText(contents, systemInstruction);
+  if (cfRes) return { text: cfRes.text, modelUsed: `Auto → ${cfRes.modelUsed}` };
 
   throw lastError instanceof Error
     ? lastError
-    : new Error('All AI text models are temporarily busy. Please try again.');
+    : new Error('All text providers (Gemini, Groq, Cloudflare) are temporarily busy.');
 }
 
 async function callCloudflareImage(params: {
@@ -262,6 +395,7 @@ async function callCloudflareImage(params: {
   width: number;
   height: number;
   seed: number;
+  guidanceScale?: number;
   refImages?: Array<{ mimeType: string; data: string }>;
 }): Promise<{ mimeType: string; data: string; previewUrl: string }> {
   const accountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim();
@@ -276,6 +410,8 @@ async function callCloudflareImage(params: {
   const isSchnell = params.model.includes('flux-1-schnell');
   const isSdxlLight = params.model.includes('stable-diffusion-xl-lightning');
 
+  const guidance = params.guidanceScale && Number.isFinite(params.guidanceScale) ? params.guidanceScale : 5.0;
+
   let res: Response;
   if (isFlux2Dev || isFlux2Klein) {
     const form = new FormData();
@@ -283,10 +419,10 @@ async function callCloudflareImage(params: {
     form.append('width', String(params.width));
     form.append('height', String(params.height));
     form.append('seed', String(params.seed));
+    form.append('guidance', String(guidance));
 
     if (isFlux2Dev) {
       form.append('steps', '25');
-      form.append('guidance', '5.0');
     }
 
     if (params.refImages?.length) {
@@ -307,12 +443,7 @@ async function callCloudflareImage(params: {
       ? { prompt: params.prompt, steps: 8 }
       : isSdxlLight
       ? { prompt: params.prompt }
-      : {
-          prompt: params.prompt,
-          width: params.width,
-          height: params.height,
-          seed: params.seed,
-        };
+      : { prompt: params.prompt, width: params.width, height: params.height, seed: params.seed };
 
     res = await fetch(url, {
       method: 'POST',
@@ -336,21 +467,13 @@ async function callCloudflareImage(params: {
     const b64 = json.result?.image;
     if (!b64) throw new Error(`CF ${params.model.split('/').pop()}: empty JSON image`);
     const clean = b64.replace(/^data:image\/\w+;base64,/, '');
-    return {
-      mimeType: 'image/jpeg',
-      data: clean,
-      previewUrl: `data:image/jpeg;base64,${clean}`,
-    };
+    return { mimeType: 'image/jpeg', data: clean, previewUrl: `data:image/jpeg;base64,${clean}` };
   }
 
   const buf = Buffer.from(await res.arrayBuffer());
   const data = buf.toString('base64');
   const mimeType = contentType.split(';')[0] || 'image/png';
-  return {
-    mimeType,
-    data,
-    previewUrl: `data:${mimeType};base64,${data}`,
-  };
+  return { mimeType, data, previewUrl: `data:${mimeType};base64,${data}` };
 }
 
 async function callPollinationsImage(params: {
@@ -361,20 +484,13 @@ async function callPollinationsImage(params: {
   seed: number;
 }): Promise<{ mimeType: string; data: string; previewUrl: string }> {
   const apiKey = process.env.POLLINATIONS_API_KEY?.trim();
-  if (!apiKey) {
-    throw new Error('Missing POLLINATIONS_API_KEY in Vercel');
-  }
+  if (!apiKey) throw new Error('Missing POLLINATIONS_API_KEY in Vercel');
 
   const cleanModel = params.model.replace(/^pollinations:/, '') || 'flux';
   const encodedPrompt = encodeURIComponent(params.prompt.slice(0, 1000));
   const url = `https://gen.pollinations.ai/image/${encodedPrompt}?model=${encodeURIComponent(cleanModel)}&width=${params.width}&height=${params.height}&seed=${params.seed}&nologo=true&enhance=false`;
 
-  const res = await fetch(url, {
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-    },
-  });
-
+  const res = await fetch(url, { headers: { Authorization: `Bearer ${apiKey}` } });
   if (!res.ok) {
     const errTxt = await res.text().catch(() => String(res.status));
     throw new Error(`Pollinations ${cleanModel} (${res.status}): ${errTxt.slice(0, 140)}`);
@@ -383,11 +499,7 @@ async function callPollinationsImage(params: {
   const buf = Buffer.from(await res.arrayBuffer());
   const data = buf.toString('base64');
   const mimeType = res.headers.get('content-type')?.split(';')[0] || 'image/jpeg';
-  return {
-    mimeType,
-    data,
-    previewUrl: `data:${mimeType};base64,${data}`,
-  };
+  return { mimeType, data, previewUrl: `data:${mimeType};base64,${data}` };
 }
 
 async function synthesizeFluxPrompt(
@@ -395,30 +507,43 @@ async function synthesizeFluxPrompt(
   parts: Part[],
   hasRefImages: boolean,
   strictLock: boolean,
+  identityLockMode?: string,
+  hasPoseDressRef?: boolean,
   negativePrompt?: string
 ): Promise<string> {
   const rawText = parts.filter((p) => p.text).map((p) => p.text).join(' ').trim();
-  try {
-    const identityLockBlock = hasRefImages
-      ? strictLock
-        ? 'Put this exact instruction FIRST: "Use the attached reference photo strictly for facial identity: preserve the exact face, facial structure, eyes, nose, lips, skin tone, hair, and age without smoothing or altering identity."'
-        : 'Naturally incorporate the person, clothing, or mood from the attached reference photo.'
-      : '';
-    const negNote = negativePrompt?.trim() ? `Explicitly avoid: ${negativePrompt.trim()}.` : '';
+  const mode = identityLockMode || (strictLock ? 'face-only' : 'loose');
 
-    const res = await generateTextWithFallback(ai, 'gemini-3.5-flash-lite', [
+  let identityRule = '';
+  if (hasRefImages) {
+    if (hasPoseDressRef && mode === 'face-only') {
+      identityRule =
+        'CRITICAL DUAL-IMAGE IDENTITY LOCK: Start the prompt with: "Keep the 100% exact face, facial bone structure, eye shape, nose, lips, skin tone, hair/beard identity, and age of the person in image 0 completely unchanged. Transfer ONLY the clothing, pose, gesture, and body language from image 1 onto the exact person from image 0."';
+    } else if (mode === 'face-only') {
+      identityRule =
+        'CRITICAL FACE LOCK (FREE POSE & DRESS): Start the prompt with: "Preserve the 100% exact face, facial features, eye shape, nose, lips, skin tone, and identity of the person in image 0 completely unchanged without altering or smoothing their face, while completely changing their clothing, pose, body language, and environment as described."';
+    } else if (mode === 'full-person') {
+      identityRule =
+        'STRICT FULL PERSON + OUTFIT LOCK: Start the prompt with: "Keep the exact person, face, hairstyle, and exact outfit from image 0 completely unchanged, placing them naturally into the requested scene."';
+    } else {
+      identityRule = 'Incorporate visual inspiration from the attached reference image(s) naturally.';
+    }
+  }
+
+  try {
+    const negNote = negativePrompt?.trim() ? `Explicitly avoid: ${negativePrompt.trim()}.` : '';
+    const res = await generateTextWithFallback(ai, 'auto', [
       {
         role: 'user',
         parts: [
           ...parts,
           {
             text: `You are a precision visual translator and photography director.
-Translate and structure the user's exact request (whether in Bangla or English) into ONE accurate English image prompt (under 140 words).
+Translate and structure the user's exact request (whether in Bangla or English) into ONE accurate English image prompt (under 155 words).
 STRICT RULES:
-1. Keep 100% of EVERY detail the user asked for (exact person count, age, ethnicity/Bangladeshi appearance if implied, clothing, pose, expression, objects, action, camera angle, background, and lighting).
+1. ${identityRule || 'Keep 100% of EVERY detail the user asked for (exact person count, age, ethnicity/Bangladeshi appearance if implied, clothing, pose, body language, expression, objects, camera angle, background, and lighting).'}
 2. Describe real human anatomy and natural unedited photographic reality (natural skin pores, realistic lighting, genuine fabric, normal eyes and hands).
-3. ${identityLockBlock}
-4. ${negNote}
+3. ${negNote}
 Output ONLY the final English prompt.`,
           },
         ],
@@ -426,7 +551,16 @@ Output ONLY the final English prompt.`,
     ]);
     return res.text.trim() || rawText.slice(0, 1000);
   } catch {
-    return rawText.slice(0, 1000);
+    const fallbackPrefix = hasRefImages
+      ? hasPoseDressRef && mode === 'face-only'
+        ? 'Keep the 100% exact face and identity of the person in image 0 unchanged, and apply the exact clothing, pose, and body language of image 1: '
+        : mode === 'face-only'
+        ? 'Keep the 100% exact face and identity of the person in image 0 unchanged while changing pose, body language, and clothing: '
+        : mode === 'full-person'
+        ? 'Keep the exact person and outfit from image 0 unchanged: '
+        : ''
+      : '';
+    return `${fallbackPrefix}${rawText}`.slice(0, 1100);
   }
 }
 
@@ -439,6 +573,13 @@ async function generateHyperRealImage(
     resolutionTier?: string;
     realismMode?: string;
     cameraPreset?: string;
+    cameraBody?: string;
+    lightingPreset?: string;
+    shotFraming?: string;
+    colorGrade?: string;
+    guidanceScale?: number;
+    identityLockMode?: string;
+    hasPoseDressRef?: boolean;
     seed?: number;
     refImages?: Array<{ mimeType: string; data: string }>;
   }
@@ -449,7 +590,16 @@ async function generateHyperRealImage(
       ? Math.max(0, Math.floor(params.seed))
       : Math.floor(Math.random() * 2147483647);
 
-  const suffix = buildRealismSuffix(params.realismMode, params.cameraPreset, params.resolutionTier);
+  const suffix = buildProPhotoSuffix({
+    realismMode: params.realismMode,
+    cameraPreset: params.cameraPreset,
+    cameraBody: params.cameraBody,
+    lightingPreset: params.lightingPreset,
+    shotFraming: params.shotFraming,
+    colorGrade: params.colorGrade,
+    resolutionTier: params.resolutionTier,
+  });
+
   const finalPrompt = suffix
     ? `${params.prompt}. ${suffix}`.slice(0, 1800)
     : params.prompt.slice(0, 1800);
@@ -461,7 +611,7 @@ async function generateHyperRealImage(
     'gemini-2.5-flash-image',
   ];
 
-  // Best quality-first Cloudflare chain, falling back to high-capacity fast models
+  // Reference-capable models go FIRST whenever refImages are present
   const cfChain = params.refImages?.length
     ? [
         '@cf/black-forest-labs/flux-2-dev',
@@ -473,9 +623,9 @@ async function generateHyperRealImage(
         '@cf/black-forest-labs/flux-2-klein-9b',
         '@cf/black-forest-labs/flux-2-dev',
         '@cf/leonardo/phoenix-1.0',
-        '@cf/leonardo/lucid-origin',
         '@cf/black-forest-labs/flux-2-klein-4b',
         '@cf/black-forest-labs/flux-1-schnell',
+        '@cf/leonardo/lucid-origin',
         '@cf/bytedance/stable-diffusion-xl-lightning',
       ];
 
@@ -504,9 +654,13 @@ async function generateHyperRealImage(
       try {
         const geminiParts: Part[] = [];
         if (params.refImages?.length) {
-          geminiParts.push({
-            text: 'IDENTITY LOCK: Use the attached reference image(s) for exact facial identity, facial structure, skin tone, and expression. Do NOT smooth, airbrush, or change the face.',
-          });
+          const lockInstruction =
+            params.hasPoseDressRef && params.identityLockMode === 'face-only'
+              ? 'IDENTITY LOCK: Image 0 is the MAIN PERSON whose face, eyes, nose, lips, skin tone, and identity MUST stay 100% identical. Image 1 is ONLY the target pose, body language, and outfit reference.'
+              : params.identityLockMode === 'full-person'
+              ? 'STRICT LOCK: Preserve the exact person and outfit from image 0.'
+              : 'IDENTITY LOCK: Preserve the exact face and identity of the person in image 0 unchanged while changing pose, dress, and scene as instructed.';
+          geminiParts.push({ text: lockInstruction });
           params.refImages.slice(0, 14).forEach((img) => {
             geminiParts.push({ inlineData: { mimeType: img.mimeType, data: img.data } });
           });
@@ -550,19 +704,12 @@ async function generateHyperRealImage(
         const imgRes = await ai.models.generateImages({
           model: modelId,
           prompt: finalPrompt,
-          config: {
-            numberOfImages: 1,
-            aspectRatio: toImagenAspect(params.aspectRatio),
-          },
+          config: { numberOfImages: 1, aspectRatio: toImagenAspect(params.aspectRatio) },
         });
         const b64 = imgRes.generatedImages?.[0]?.image?.imageBytes;
         if (b64) {
           return {
-            image: {
-              mimeType: 'image/png',
-              data: b64,
-              previewUrl: `data:image/png;base64,${b64}`,
-            },
+            image: { mimeType: 'image/png', data: b64, previewUrl: `data:image/png;base64,${b64}` },
             seed: usedSeed,
             engine: choice === 'auto' ? `Auto → ${modelId}` : modelId,
           };
@@ -580,6 +727,7 @@ async function generateHyperRealImage(
           width,
           height,
           seed: usedSeed,
+          guidanceScale: params.guidanceScale,
           refImages: params.refImages,
         });
         const shortName = modelId.split('/').pop() || modelId;
@@ -653,7 +801,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       try {
         await getAuth().verifyIdToken(token);
       } catch {
-        // Allow guest mode
+        // Guest mode allowed
       }
     }
 
@@ -672,7 +820,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (action === 'enhance') {
       const prompt = String(payload.prompt || '').trim();
       if (!prompt) return res.status(400).json({ error: 'Prompt required' });
-      const result = await generateTextWithFallback(ai, 'gemini-3.5-flash-lite', [
+      const result = await generateTextWithFallback(ai, 'auto', [
         {
           role: 'user',
           parts: [
@@ -689,7 +837,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const image = payload.image as { mimeType: string; data: string } | undefined;
       const guidance = String(payload.guidance || 'Describe this image concisely.');
       if (!image?.data) return res.status(400).json({ error: 'Image required' });
-      const result = await generateTextWithFallback(ai, 'gemini-3.5-flash-lite', [
+      const result = await generateTextWithFallback(ai, 'auto', [
         {
           role: 'user',
           parts: [{ inlineData: { mimeType: image.mimeType, data: image.data } }, { text: guidance }],
@@ -707,7 +855,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           ai,
           lastTurn?.parts || [{ text: imgPrompt }],
           refImages.length > 0,
-          true
+          true,
+          payload.identityLockMode,
+          Boolean(payload.hasPoseDressRef),
+          payload.negativePrompt
         );
         const generated = await generateHyperRealImage(ai, {
           prompt: synthesized,
@@ -716,6 +867,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           resolutionTier: payload.resolutionTier,
           realismMode: payload.realismMode,
           cameraPreset: payload.cameraPreset,
+          cameraBody: payload.cameraBody,
+          lightingPreset: payload.lightingPreset,
+          shotFraming: payload.shotFraming,
+          colorGrade: payload.colorGrade,
+          guidanceScale: payload.guidanceScale,
+          identityLockMode: payload.identityLockMode,
+          hasPoseDressRef: Boolean(payload.hasPoseDressRef),
           seed: payload.seed,
           refImages,
         });
@@ -749,6 +907,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           resolutionTier: payload.resolutionTier,
           realismMode: payload.realismMode,
           cameraPreset: payload.cameraPreset,
+          cameraBody: payload.cameraBody,
+          lightingPreset: payload.lightingPreset,
+          shotFraming: payload.shotFraming,
+          colorGrade: payload.colorGrade,
+          guidanceScale: payload.guidanceScale,
+          identityLockMode: payload.identityLockMode,
+          hasPoseDressRef: Boolean(payload.hasPoseDressRef),
           seed: payload.seed,
           refImages,
         });
@@ -771,6 +936,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         parts,
         refImages.length > 0,
         Boolean(payload.strictLock),
+        payload.identityLockMode,
+        Boolean(payload.hasPoseDressRef),
         payload.negativePrompt
       );
       const generated = await generateHyperRealImage(ai, {
@@ -780,6 +947,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         resolutionTier: payload.resolutionTier,
         realismMode: payload.realismMode,
         cameraPreset: payload.cameraPreset,
+        cameraBody: payload.cameraBody,
+        lightingPreset: payload.lightingPreset,
+        shotFraming: payload.shotFraming,
+        colorGrade: payload.colorGrade,
+        guidanceScale: payload.guidanceScale,
+        identityLockMode: payload.identityLockMode,
+        hasPoseDressRef: Boolean(payload.hasPoseDressRef),
         seed: payload.seed,
         refImages,
       });
@@ -830,10 +1004,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             'https://generativelanguage.googleapis.com/v1beta/interactions',
             {
               method: 'POST',
-              headers: {
-                'x-goog-api-key': geminiKey,
-                'Content-Type': 'application/json',
-              },
+              headers: { 'x-goog-api-key': geminiKey, 'Content-Type': 'application/json' },
               body: JSON.stringify(body),
             }
           );
@@ -863,7 +1034,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             }
           }
         } catch {
-          // Fallback to Flow Motion Storyboard below
+          // Fallback to Flow Motion Storyboard
         }
       }
 
@@ -878,7 +1049,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         framePrompts.map((fp, idx) =>
           generateHyperRealImage(ai, {
             prompt: fp,
-            modelChoice: 'auto',
+            modelChoice: '@cf/black-forest-labs/flux-1-schnell',
             aspectRatio,
             resolutionTier: 'FHD',
             realismMode: 'candid',
