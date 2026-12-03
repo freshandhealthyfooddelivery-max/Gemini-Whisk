@@ -5,7 +5,9 @@ import {
   ChatMessage,
   CustomGem,
   FlowCameraMotion,
+  IdentityLockMode,
   ImageAttachment,
+  ProCameraOptions,
   RealismStyle,
   ResolutionTier,
   WhiskCardItem,
@@ -44,7 +46,6 @@ export const IMAGE_MODELS = [
 
 export const UNIFIED_MODELS = [
   { id: 'auto', label: '✨ Auto (Text, Image & Fallback)', group: 'auto' },
-  // Chat & Text
   { id: 'gemini-4-hydrogen', label: 'Chat • Google Gemini 4 Hydrogen', group: 'chat' },
   { id: 'gemini-3.8-flash', label: 'Chat • Google Gemini 3.8 Flash', group: 'chat' },
   { id: 'gemini-3.5-flash-lite', label: 'Chat • Google Gemini 3.5 Flash-Lite', group: 'chat' },
@@ -52,14 +53,13 @@ export const UNIFIED_MODELS = [
   { id: 'groq:qwen/qwen3.8-27b', label: 'Chat • Groq Qwen 3.8 27B (Vision)', group: 'chat' },
   { id: 'groq:openai/gpt-oss-20b', label: 'Chat • Groq GPT-OSS 20B (Fast)', group: 'chat' },
   { id: '@cf/google/gemma-4-26b-a4b-it', label: 'Chat • Cloudflare Gemma 4 26B', group: 'chat' },
-  // Image Generation
   { id: '@cf/black-forest-labs/flux-1-schnell', label: 'Image • CF FLUX.1 Schnell (Low/Fast)', group: 'image' },
   { id: '@cf/bytedance/stable-diffusion-xl-lightning', label: 'Image • CF SDXL Lightning (Draft)', group: 'image' },
-  { id: '@cf/black-forest-labs/flux-2-klein-4b', label: 'Image • CF FLUX.2 Klein 4B (Med)', group: 'image' },
+  { id: '@cf/black-forest-labs/flux-2-klein-4b', label: 'Image • CF FLUX.2 Klein 4B (Med +Lock)', group: 'image' },
   { id: '@cf/leonardo/phoenix-1.0', label: 'Image • CF Phoenix 1.0 (Med)', group: 'image' },
-  { id: '@cf/black-forest-labs/flux-2-klein-9b', label: 'Image • CF FLUX.2 Klein 9B (High)', group: 'image' },
+  { id: '@cf/black-forest-labs/flux-2-klein-9b', label: 'Image • CF FLUX.2 Klein 9B (High +Lock)', group: 'image' },
   { id: '@cf/leonardo/lucid-origin', label: 'Image • CF Lucid Origin (High)', group: 'image' },
-  { id: '@cf/black-forest-labs/flux-2-dev', label: 'Image • CF FLUX.2 Dev Pro (Ultra)', group: 'image' },
+  { id: '@cf/black-forest-labs/flux-2-dev', label: 'Image • CF FLUX.2 Dev Pro (Ultra +Lock)', group: 'image' },
   { id: 'pollinations:flux', label: 'Image • Pollinations FLUX (Fast)', group: 'image' },
   { id: 'pollinations:zimage', label: 'Image • Pollinations Z-Image (Med)', group: 'image' },
   { id: 'pollinations:seedream', label: 'Image • Pollinations Seedream (High)', group: 'image' },
@@ -82,7 +82,7 @@ export const FLOW_MODELS = [
 
 export const REALISM_MODES: Array<{ value: RealismStyle; label: string }> = [
   { value: 'candid', label: '100% Real Life Candid (Zero AI Look)' },
-  { value: 'photo', label: 'DSLR Natural Portrait' },
+  { value: 'photo', label: 'DSLR Pro Portrait' },
   { value: 'cinematic', label: 'Cinema 35mm Film' },
   { value: '3d', label: '3D Octane Studio' },
   { value: 'anime', label: 'Anime Film' },
@@ -90,15 +90,66 @@ export const REALISM_MODES: Array<{ value: RealismStyle; label: string }> = [
   { value: 'none', label: 'Exact Raw Prompt' },
 ];
 
+export const CAMERA_BODIES = [
+  { value: 'auto', label: 'Camera: Auto' },
+  { value: 'iphone16', label: 'iPhone 16 Pro Candid' },
+  { value: 'sony_a7rv', label: 'Sony A7R V (DSLR)' },
+  { value: 'canon_r5', label: 'Canon EOS R5 (Skin Tone)' },
+  { value: 'leica_m11', label: 'Leica M11 Street' },
+  { value: 'arri_alexa', label: 'ARRI Alexa 65 Cinema' },
+  { value: 'portra400', label: 'Kodak Portra 400 Film' },
+] as const;
+
 export const CAMERA_PRESETS: Array<{ value: string; label: string }> = [
-  { value: 'auto', label: 'Auto Lens' },
-  { value: 'portrait85', label: '85mm f/1.4 Portrait' },
-  { value: 'street35', label: '35mm Street' },
-  { value: 'golden', label: 'Golden Hour' },
-  { value: 'studio', label: 'Studio Softbox' },
-  { value: 'neon', label: 'Night Neon' },
-  { value: 'drone', label: 'Drone Aerial' },
-  { value: 'macro', label: 'Macro Close-up' },
+  { value: 'auto', label: 'Lens: Auto' },
+  { value: 'wide24', label: '24mm f/2.8 Wide' },
+  { value: 'street35', label: '35mm f/2.0 Street' },
+  { value: 'natural50', label: '50mm f/1.4 Natural' },
+  { value: 'portrait85', label: '85mm f/1.4 Portrait Bokeh' },
+  { value: 'tele135', label: '135mm f/1.8 Editorial' },
+  { value: 'macro', label: '100mm f/2.8 Macro' },
+];
+
+export const LIGHTING_PRESETS = [
+  { value: 'auto', label: 'Light: Auto' },
+  { value: 'daylight', label: 'Natural Daylight' },
+  { value: 'golden', label: 'Golden Hour Sunset' },
+  { value: 'overcast', label: 'Soft Overcast Shade' },
+  { value: 'studio', label: 'Studio Softbox + Rim' },
+  { value: 'chiaroscuro', label: 'Dramatic Low-Key' },
+  { value: 'neon', label: 'Night Street Neon' },
+  { value: 'flash90s', label: 'Candid Direct Flash' },
+] as const;
+
+export const SHOT_FRAMINGS = [
+  { value: 'auto', label: 'Frame: Auto' },
+  { value: 'closeup', label: 'Close-Up Face' },
+  { value: 'medium', label: 'Medium Waist-Up' },
+  { value: 'fullbody', label: 'Full Body' },
+  { value: 'eyelevel', label: 'Eye-Level Candid' },
+  { value: 'lowangle', label: 'Low-Angle Hero' },
+  { value: 'ots', label: 'Over-the-Shoulder' },
+  { value: 'drone', label: 'Aerial Drone' },
+] as const;
+
+export const COLOR_GRADES = [
+  { value: 'auto', label: 'Color: Natural' },
+  { value: 'warm_cine', label: 'Warm Cinematic' },
+  { value: 'cool_moody', label: 'Cool Moody' },
+  { value: 'kodak', label: 'Kodak Film Warmth' },
+  { value: 'bw_contrast', label: 'B&W Editorial' },
+] as const;
+
+export const GUIDANCE_LEVELS = [
+  { value: 3.5, label: 'Creative (3.5)' },
+  { value: 5.0, label: 'Balanced (5.0)' },
+  { value: 7.5, label: 'Strict Follow (7.5)' },
+] as const;
+
+export const IDENTITY_LOCK_MODES: Array<{ value: IdentityLockMode; label: string }> = [
+  { value: 'face-only', label: '🔒 Face 100% Lock (Free Dress & Pose)' },
+  { value: 'full-person', label: '🔒 Person + Dress Lock (Scene Only)' },
+  { value: 'loose', label: 'Loose Reference' },
 ];
 
 export const ASPECT_RATIOS: Array<{ value: AspectRatio; label: string }> = [
@@ -190,6 +241,7 @@ export async function streamGeminiChat(params: {
   resolutionTier?: ResolutionTier;
   realismMode?: RealismStyle;
   cameraPreset?: string;
+  proCamera?: ProCameraOptions;
   seed?: number;
   signal?: AbortSignal;
   onChunk: (fullText: string) => void;
@@ -225,6 +277,7 @@ export async function streamGeminiChat(params: {
         resolutionTier: params.resolutionTier,
         realismMode: params.realismMode,
         cameraPreset: params.cameraPreset,
+        ...(params.proCamera || {}),
         seed: params.seed,
       },
       params.signal,
@@ -258,13 +311,13 @@ export async function generateChatImage(params: {
   resolutionTier: ResolutionTier;
   realismMode?: RealismStyle;
   cameraPreset?: string;
+  proCamera?: ProCameraOptions;
   seed?: number;
   strictLock?: boolean;
   signal?: AbortSignal;
 }): Promise<{ text: string; images: ImageAttachment[]; seed?: number; modelUsed?: string }> {
   const parts: Part[] = [];
   if (params.attachments?.length) {
-    if (params.strictLock) parts.push({ text: 'STRICT REFERENCE LOCK: Preserve exact face, outfit, colors, and details from attached reference image(s).' });
     params.attachments.forEach((img) => parts.push({ inlineData: { mimeType: img.mimeType, data: img.data } }));
   }
   parts.push({ text: params.prompt });
@@ -284,6 +337,7 @@ export async function generateChatImage(params: {
         resolutionTier: params.resolutionTier,
         realismMode: params.realismMode,
         cameraPreset: params.cameraPreset,
+        ...(params.proCamera || {}),
         seed: params.seed,
         strictLock: params.strictLock,
       },
@@ -343,6 +397,7 @@ export async function generateWhiskComposition(params: {
   resolutionTier: ResolutionTier;
   realismMode?: RealismStyle;
   cameraPreset?: string;
+  proCamera?: ProCameraOptions;
   seed?: number;
   strictLockAll?: boolean;
   refineSourceImage?: ImageAttachment;
@@ -361,7 +416,7 @@ export async function generateWhiskComposition(params: {
     const appendGroup = (label: string, items: WhiskCardItem[]) => {
       items.forEach((item, idx) => {
         if (item.locked) hasLockedItem = true;
-        const lockNote = item.locked || params.strictLockAll ? ` [STRICT LOCK — keep exact face/identity/details from image ${imgCounter}]` : '';
+        const lockNote = item.locked || params.strictLockAll ? ` [STRICT LOCK — keep exact face/identity from image ${imgCounter}]` : '';
         if (item.image) {
           parts.push({ text: `[${label.toUpperCase()} #${idx + 1} | image ${imgCounter}]${lockNote}: ${item.text || `Match image ${imgCounter}.`}` });
           parts.push({ inlineData: { mimeType: item.image.mimeType, data: item.image.data } });
@@ -393,9 +448,10 @@ export async function generateWhiskComposition(params: {
         resolutionTier: params.resolutionTier,
         realismMode: params.realismMode,
         cameraPreset: params.cameraPreset,
+        ...(params.proCamera || {}),
         seed: params.seed,
         strictLock: hasLockedItem,
-        negativePrompt: params.negativePrompt,
+        negativePrompt: params.negativePrompt || params.proCamera?.negativePrompt,
       },
       undefined,
       params.apiKey
