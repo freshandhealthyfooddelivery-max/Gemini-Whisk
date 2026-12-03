@@ -611,7 +611,6 @@ async function generateHyperRealImage(
     'gemini-2.5-flash-image',
   ];
 
-  // Reference-capable models go FIRST whenever refImages are present
   const cfChain = params.refImages?.length
     ? [
         '@cf/black-forest-labs/flux-2-dev',
@@ -970,14 +969,24 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const aspectRatio = payload.aspectRatio === '9:16' ? '9:16' : '16:9';
       const durationSec = Number(payload.durationSec) || 6;
       const cameraMotion = String(payload.cameraMotion || 'auto');
+      const identityLockMode = String(payload.identityLockMode || 'face-only');
       const refImages = (payload.refImages || []) as Array<{ mimeType: string; data: string }>;
       const previousInteractionId = payload.previousInteractionId as string | undefined;
       const modelChoice = String(payload.model || 'auto');
 
+      const lockText =
+        refImages.length > 0
+          ? identityLockMode === 'full-person'
+            ? 'STRICT PERSON + OUTFIT LOCK: Keep the exact person and clothing from image 0 completely unchanged.'
+            : identityLockMode === 'face-only'
+            ? 'CRITICAL IDENTITY LOCK: Keep the 100% exact face, facial structure, eyes, nose, lips, skin tone, and identity of the person in image 0 unchanged while adapting clothing, pose, body language, and scene as described.'
+            : ''
+          : '';
+
       const camText =
         cameraMotion !== 'auto' ? `Camera movement: ${cameraMotion.replace('-', ' ')}.` : '';
       const fullVideoPrompt =
-        `${prompt}. ${camText} Natural real-world physics, human realism and authentic lighting, ${aspectRatio} aspect ratio, ${durationSec} seconds.`.trim();
+        `${lockText} ${prompt}. ${camText} Natural real-world physics, human realism and authentic lighting, ${aspectRatio} aspect ratio, ${durationSec} seconds.`.trim();
 
       if (ai && geminiKey && (modelChoice === 'auto' || modelChoice === 'gemini-omni-1.2-flash')) {
         try {
@@ -1049,11 +1058,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         framePrompts.map((fp, idx) =>
           generateHyperRealImage(ai, {
             prompt: fp,
-            modelChoice: '@cf/black-forest-labs/flux-1-schnell',
+            modelChoice: refImages.length > 0 ? 'auto' : '@cf/black-forest-labs/flux-1-schnell',
             aspectRatio,
             resolutionTier: 'FHD',
             realismMode: 'candid',
             cameraPreset: 'auto',
+            identityLockMode,
             seed: baseSeed + idx,
             refImages,
           })
