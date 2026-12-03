@@ -3,17 +3,17 @@ import { User } from 'firebase/auth';
 import {
   Send, ImagePlus, Sparkles, Download, Layers, X, Wand2, Pencil, Copy, Check,
   RotateCcw, Volume2, Mic, Square, Lock, Unlock, Dices, SlidersHorizontal,
-  FileText, ZoomIn, Film, LayoutGrid, ChevronDown, UserCheck, Shirt,
+  FileText, ZoomIn, Film, LayoutGrid, ChevronDown, UserCheck, Shirt, Globe,
 } from 'lucide-react';
 import {
   AspectRatio, ChatMessage, ChatSession, CustomGem, IdentityLockMode,
   ImageAttachment, ProCameraOptions, RealismStyle, ResolutionTier,
 } from '../types';
 import {
-  ASPECT_RATIOS, CAMERA_BODIES, CAMERA_PRESETS, COLOR_GRADES,
+  ASPECT_RATIOS, BODY_BUILDS, CAMERA_BODIES, CAMERA_PRESETS, COLOR_GRADES,
   enhancePromptWithGemini, generateChatImage, GUIDANCE_LEVELS,
   IDENTITY_LOCK_MODES, isImageModelId, LIGHTING_PRESETS, REALISM_MODES,
-  RESOLUTION_TIERS, SHOT_FRAMINGS, streamGeminiChat, UNIFIED_MODELS,
+  RESOLUTION_TIERS, SHOT_FRAMINGS, SKIN_TONES, streamGeminiChat, UNIFIED_MODELS,
 } from '../services/gemini';
 import { downloadImage, fileToOptimizedAttachment } from '../utils/image';
 import { FormattedMessage } from './FormattedMessage';
@@ -69,14 +69,17 @@ export function ChatView({
   const [attachments, setAttachments] = useState<ImageAttachment[]>([]);
   const [lockedPerson, setLockedPerson] = useState<ImageAttachment | null>(null);
   const [poseDressRef, setPoseDressRef] = useState<ImageAttachment | null>(null);
-  const [identityLockMode, setIdentityLockMode] = useState<IdentityLockMode>('face-only');
+  const [identityLockMode, setIdentityLockMode] = useState<IdentityLockMode>('body-and-face');
 
   const [cameraBody, setCameraBody] = useState('auto');
   const [lightingPreset, setLightingPreset] = useState('auto');
   const [shotFraming, setShotFraming] = useState('auto');
   const [colorGrade, setColorGrade] = useState('auto');
+  const [bodyBuild, setBodyBuild] = useState('original');
+  const [skinTone, setSkinTone] = useState('original');
   const [guidanceScale, setGuidanceScale] = useState<number>(5.0);
   const [negativePrompt, setNegativePrompt] = useState('');
+  const [autoTranslateBangla, setAutoTranslateBangla] = useState(true);
 
   const [isImageGenMode, setIsImageGenMode] = useState(false);
   const [topMenuOpen, setTopMenuOpen] = useState(false);
@@ -159,15 +162,17 @@ export function ChatView({
     const files = Array.from(e.target.files || []);
     e.target.value = '';
     if (!files.length) return;
-    // Max 512px guarantees 100% compatibility with Cloudflare FLUX.2 Dev & Klein multi-reference
-    const converted = await Promise.all(files.map((f) => fileToOptimizedAttachment(f, 512)));
+    // Max 504px ensures <=512px strict compliance for Cloudflare FLUX.2 Dev & Klein
+    const converted = await Promise.all(files.map((f) => fileToOptimizedAttachment(f, 504)));
     if (target === 'edit') {
       setEditDraftImages((prev) => [...prev, ...converted]);
     } else if (target === 'lockPerson') {
       setLockedPerson(converted[0]);
+      if (identityLockMode === 'off') setIdentityLockMode('body-and-face');
       setIsImageGenMode(true);
     } else if (target === 'poseDress') {
       setPoseDressRef(converted[0]);
+      if (identityLockMode === 'off') setIdentityLockMode('body-and-face');
       setIsImageGenMode(true);
     } else {
       setAttachments((prev) => [...prev, ...converted]);
@@ -207,10 +212,13 @@ export function ChatView({
     lightingPreset,
     shotFraming,
     colorGrade,
+    bodyBuild,
+    skinTone,
     guidanceScale,
     negativePrompt: negativePrompt.trim() || undefined,
     identityLockMode,
     hasPoseDressRef: hasPoseDress,
+    autoTranslateBangla,
   });
 
   const executePrompt = async (params: {
@@ -235,7 +243,7 @@ export function ChatView({
     const initialModelMsg: ChatMessage = {
       id: modelMsgId,
       role: 'model',
-      text: params.useImageGen ? `Creating ${variations}x ${resolutionTier} pro photograph...` : 'Thinking...',
+      text: params.useImageGen ? `Creating ${variations}x ${resolutionTier} real-life photo...` : 'Thinking...',
       timestamp: Date.now(),
       modelUsed: params.useImageGen ? imageModel : chatModel,
     };
@@ -255,7 +263,7 @@ export function ChatView({
               apiKey, model: imageModel, prompt: userMsg.text, attachments: params.promptImages,
               aspectRatio, resolutionTier, realismMode, cameraPreset, proCamera,
               seed: baseSeed !== undefined ? baseSeed + idx : undefined,
-              strictLock: params.promptImages.length > 0 && identityLockMode !== 'loose',
+              strictLock: params.promptImages.length > 0 && identityLockMode !== 'off',
               signal: controller.signal,
             })
           )
@@ -313,13 +321,14 @@ export function ChatView({
 
   const handleSend = async (overridePrompt?: string, overrideImageMode?: boolean) => {
     const text = (overridePrompt ?? input).trim();
+    const lockActive = identityLockMode !== 'off';
     const combinedImages: ImageAttachment[] = [];
-    if (lockedPerson) combinedImages.push(lockedPerson);
-    if (poseDressRef) combinedImages.push(poseDressRef);
+    if (lockActive && lockedPerson) combinedImages.push(lockedPerson);
+    if (lockActive && poseDressRef) combinedImages.push(poseDressRef);
     combinedImages.push(...attachments);
 
-    const hasPoseDress = Boolean(lockedPerson && poseDressRef);
-    const useImageGen = overrideImageMode ?? (isImageGenMode || Boolean(lockedPerson));
+    const hasPoseDress = Boolean(lockActive && lockedPerson && poseDressRef);
+    const useImageGen = overrideImageMode ?? (isImageGenMode || Boolean(lockActive && lockedPerson));
 
     if ((!text && combinedImages.length === 0) || isSending) return;
 
@@ -356,7 +365,7 @@ export function ChatView({
       promptText: nextText,
       promptImages: nextImgs,
       useImageGen: wasImg,
-      hasPoseDress: Boolean(lockedPerson && poseDressRef),
+      hasPoseDress: Boolean(identityLockMode !== 'off' && lockedPerson && poseDressRef),
     });
   };
 
@@ -370,7 +379,7 @@ export function ChatView({
       promptText: prevUser.text,
       promptImages: prevUser.images ?? [],
       useImageGen: wasImage,
-      hasPoseDress: Boolean(lockedPerson && poseDressRef),
+      hasPoseDress: Boolean(identityLockMode !== 'off' && lockedPerson && poseDressRef),
     });
   };
 
@@ -404,6 +413,8 @@ export function ChatView({
     rec.onerror = () => setListening(false);
     rec.start();
   };
+
+  const lockActive = identityLockMode !== 'off';
 
   return (
     <div className="flex-1 flex flex-col min-h-0">
@@ -491,7 +502,7 @@ export function ChatView({
               <div>
                 <h1 className="text-4xl sm:text-5xl font-semibold tracking-tight"><span className="gemini-gradient-text">Hello, {firstName}</span></h1>
                 <p className="text-base sm:text-lg text-zinc-400 mt-2">
-                  Pro Photography, 100% Person Identity Lock &amp; Video — all in one.
+                  Pro Photography, 100% Person Lock &amp; Body/Outfit Control — all in one.
                 </p>
               </div>
               <div className={`grid gap-3 ${isDesktopView ? 'grid-cols-4' : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'}`}>
@@ -568,7 +579,12 @@ export function ChatView({
                                           <Download className="w-3 h-3" /> Save
                                         </button>
                                         <button
-                                          onClick={() => { setLockedPerson(img); setIsImageGenMode(true); setToolsOpen(true); }}
+                                          onClick={() => {
+                                            setLockedPerson(img);
+                                            if (identityLockMode === 'off') setIdentityLockMode('body-and-face');
+                                            setIsImageGenMode(true);
+                                            setToolsOpen(true);
+                                          }}
                                           className="px-2.5 py-1 rounded-full bg-amber-500/20 hover:bg-amber-500/35 text-[11px] flex items-center gap-1 text-amber-200"
                                         >
                                           <Lock className="w-3 h-3" /> Lock Face
@@ -630,20 +646,19 @@ export function ChatView({
           <input ref={poseDressRefInput} type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(e) => handleAttach(e, 'poseDress')} />
 
           <div className={`rounded-3xl border p-3 transition ${darkMode ? 'bg-[#1E1F20] border-[#333537] focus-within:border-[#8AB4F8]/60' : 'bg-zinc-100 border-zinc-300 focus-within:border-blue-500'}`}>
-            {/* ACTIVE PREVIEW CHIPS (when person lock or attachments exist) */}
-            {(lockedPerson || poseDressRef || attachments.length > 0) && (
+            {((lockActive && (lockedPerson || poseDressRef)) || attachments.length > 0) && (
               <div className="flex flex-wrap items-center gap-2 mb-2 px-1">
-                {lockedPerson && (
+                {lockActive && lockedPerson && (
                   <div className="relative flex items-center gap-1.5 px-2 py-1 rounded-2xl bg-amber-500/15 border border-amber-500/40">
                     <img onClick={() => onOpenLightbox({ image: lockedPerson, title: 'Locked Main Person' })} src={lockedPerson.previewUrl} alt="Locked" className="w-9 h-9 rounded-xl object-cover cursor-pointer" />
                     <span className="text-[10px] text-amber-200 font-semibold flex items-center gap-1"><Lock className="w-3 h-3" /> Person</span>
                     <button onClick={() => setLockedPerson(null)} className="w-4 h-4 rounded-full bg-black text-white flex items-center justify-center"><X className="w-2.5 h-2.5" /></button>
                   </div>
                 )}
-                {poseDressRef && (
+                {lockActive && poseDressRef && (
                   <div className="relative flex items-center gap-1.5 px-2 py-1 rounded-2xl bg-purple-500/15 border border-purple-500/40">
                     <img onClick={() => onOpenLightbox({ image: poseDressRef, title: 'Target Dress / Pose Ref' })} src={poseDressRef.previewUrl} alt="Pose/Dress" className="w-9 h-9 rounded-xl object-cover cursor-pointer" />
-                    <span className="text-[10px] text-purple-200 font-semibold flex items-center gap-1"><Shirt className="w-3 h-3" /> Pose/Dress</span>
+                    <span className="text-[10px] text-purple-200 font-semibold flex items-center gap-1"><Shirt className="w-3 h-3" /> Dress/Pose</span>
                     <button onClick={() => setPoseDressRef(null)} className="w-4 h-4 rounded-full bg-black text-white flex items-center justify-center"><X className="w-2.5 h-2.5" /></button>
                   </div>
                 )}
@@ -656,16 +671,21 @@ export function ChatView({
               </div>
             )}
 
-            {/* HIDDEN DRAWER: 100% PERSON LOCK + FULL PRO CAMERA CONTROLS */}
+            {/* HIDDEN DRAWER: 100% PERSON LOCK + BODY/SKIN + FULL PRO CAMERA + AUTO TRANSLATE */}
             {toolsOpen && (
-              <div className="pb-3 mb-2.5 border-b border-white/10 space-y-2.5 max-h-[45vh] overflow-y-auto pr-1">
-                {/* 1. Quick Mode & Tools */}
+              <div className="pb-3 mb-2.5 border-b border-white/10 space-y-2.5 max-h-[48vh] overflow-y-auto pr-1">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     onClick={() => setIsImageGenMode((v) => !v)}
                     className={`px-3 py-1 rounded-full text-[11px] font-medium flex items-center gap-1.5 border ${isImageGenMode ? 'bg-[#8AB4F8]/20 text-[#8AB4F8] border-[#8AB4F8]/50' : 'bg-[#131314] border-[#333537] text-zinc-300'}`}
                   >
                     <Wand2 className="w-3 h-3" /> {isImageGenMode ? 'Photo Mode: ON' : 'Photo Mode'}
+                  </button>
+                  <button
+                    onClick={() => setAutoTranslateBangla((v) => !v)}
+                    className={`px-3 py-1 rounded-full text-[11px] font-medium flex items-center gap-1 border ${autoTranslateBangla ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40' : 'bg-[#131314] border-[#333537] text-zinc-400'}`}
+                  >
+                    <Globe className="w-3 h-3" /> BN→EN: {autoTranslateBangla ? 'ON' : 'OFF'}
                   </button>
                   <button
                     onClick={handleEnhanceInput}
@@ -688,41 +708,75 @@ export function ChatView({
                   </button>
                 </div>
 
-                {/* 2. 100% Person Lock & Pose/Dress Transfer System */}
+                {/* 100% Person Lock & Body/Skin Customization */}
                 <div className="rounded-2xl bg-[#131314] border border-amber-500/30 p-2.5 space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[11px] font-semibold text-amber-300 flex items-center gap-1">
-                      <Lock className="w-3 h-3" /> 100% Person Identity Lock
+                      <Lock className="w-3 h-3" /> Person Lock &amp; Body/Skin
                     </span>
                     <select
                       value={identityLockMode}
                       onChange={(e) => setIdentityLockMode(e.target.value as IdentityLockMode)}
-                      className="px-2 py-1 rounded-lg text-[10px] bg-[#1E1F20] border border-[#333537] text-amber-200 outline-none"
+                      className="px-2 py-1 rounded-lg text-[10px] bg-[#1E1F20] border border-[#333537] text-amber-200 outline-none max-w-[230px]"
                     >
                       {IDENTITY_LOCK_MODES.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
                     </select>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      onClick={() => lockedPersonRef.current?.click()}
-                      className="px-2.5 py-2 rounded-xl border border-dashed border-amber-500/40 bg-amber-500/5 hover:bg-amber-500/10 text-[11px] text-amber-200 flex items-center justify-center gap-1.5"
-                    >
-                      <UserCheck className="w-3.5 h-3.5 shrink-0" />
-                      <span className="truncate">{lockedPerson ? 'Change Main Person' : '1. Main Person (Lock)'}</span>
-                    </button>
-                    <button
-                      onClick={() => poseDressRefInput.current?.click()}
-                      className="px-2.5 py-2 rounded-xl border border-dashed border-purple-500/40 bg-purple-500/5 hover:bg-purple-500/10 text-[11px] text-purple-200 flex items-center justify-center gap-1.5"
-                    >
-                      <Shirt className="w-3.5 h-3.5 shrink-0" />
-                      <span className="truncate">{poseDressRef ? 'Change Dress/Pose Ref' : '2. Copy Dress/Pose (Opt)'}</span>
-                    </button>
-                  </div>
+                  {lockActive && (
+                    <>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          onClick={() => lockedPersonRef.current?.click()}
+                          className="px-2.5 py-2 rounded-xl border border-dashed border-amber-500/40 bg-amber-500/5 hover:bg-amber-500/10 text-[11px] text-amber-200 flex items-center justify-center gap-1.5"
+                        >
+                          <UserCheck className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate">{lockedPerson ? 'Change Main Person' : '1. Main Person (Lock)'}</span>
+                        </button>
+                        <button
+                          onClick={() => poseDressRefInput.current?.click()}
+                          className="px-2.5 py-2 rounded-xl border border-dashed border-purple-500/40 bg-purple-500/5 hover:bg-purple-500/10 text-[11px] text-purple-200 flex items-center justify-center gap-1.5"
+                        >
+                          <Shirt className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate">{poseDressRef ? 'Change Dress/Pose Ref' : '2. Dress/Pose Ref (Opt)'}</span>
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <select
+                          value={bodyBuild}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setBodyBuild(val);
+                            if (val !== 'original') setIdentityLockMode('face-custom-body');
+                          }}
+                          className="px-2.5 py-1.5 rounded-xl text-[11px] bg-[#1E1F20] border border-[#333537] text-zinc-200 outline-none"
+                        >
+                          {BODY_BUILDS.map((b) => <option key={b.value} value={b.value}>{b.label}</option>)}
+                        </select>
+                        <select
+                          value={skinTone}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setSkinTone(val);
+                            if (val !== 'original' && identityLockMode === 'body-and-face') {
+                              setIdentityLockMode('face-custom-body');
+                            }
+                          }}
+                          className="px-2.5 py-1.5 rounded-xl text-[11px] bg-[#1E1F20] border border-[#333537] text-zinc-200 outline-none"
+                        >
+                          {SKIN_TONES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+                        </select>
+                      </div>
+                    </>
+                  )}
                 </div>
 
-                {/* 3. Full Pro Camera Studio Controls */}
+                {/* Pro Camera Controls */}
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                  <select value={shotFraming} onChange={(e) => setShotFraming(e.target.value)} className="px-2.5 py-1.5 rounded-xl text-[11px] bg-[#131314] border border-emerald-500/40 text-emerald-200 font-medium outline-none">
+                    {SHOT_FRAMINGS.map((f) => <option key={f.value} value={f.value}>{f.label}</option>)}
+                  </select>
                   <select value={realismMode} onChange={(e) => onChangeRealismMode(e.target.value as RealismStyle)} className="px-2.5 py-1.5 rounded-xl text-[11px] bg-[#131314] border border-blue-500/40 text-blue-200 outline-none">
                     {REALISM_MODES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
                   </select>
@@ -734,9 +788,6 @@ export function ChatView({
                   </select>
                   <select value={lightingPreset} onChange={(e) => setLightingPreset(e.target.value)} className="px-2.5 py-1.5 rounded-xl text-[11px] bg-[#131314] border border-[#333537] outline-none">
                     {LIGHTING_PRESETS.map((l) => <option key={l.value} value={l.value}>{l.label}</option>)}
-                  </select>
-                  <select value={shotFraming} onChange={(e) => setShotFraming(e.target.value)} className="px-2.5 py-1.5 rounded-xl text-[11px] bg-[#131314] border border-[#333537] outline-none">
-                    {SHOT_FRAMINGS.map((f) => <option key={f.value} value={f.value}>{f.label}</option>)}
                   </select>
                   <select value={colorGrade} onChange={(e) => setColorGrade(e.target.value)} className="px-2.5 py-1.5 rounded-xl text-[11px] bg-[#131314] border border-[#333537] outline-none">
                     {COLOR_GRADES.map((g) => <option key={g.value} value={g.value}>{g.label}</option>)}
@@ -778,8 +829,8 @@ export function ChatView({
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSend(); } }}
               placeholder={
-                lockedPerson
-                  ? 'Describe new pose, dress, body language or scene for your locked person...'
+                lockActive && lockedPerson
+                  ? 'Describe new outfit, accessories, pose, body language or scene...'
                   : isImageGenMode
                   ? 'Describe the real photo you want...'
                   : 'Ask TriFlow AI...'
@@ -798,15 +849,15 @@ export function ChatView({
                 </button>
                 <button
                   onClick={() => setToolsOpen((s) => !s)}
-                  className={`p-2 rounded-full transition relative ${toolsOpen || isImageGenMode || lockedPerson ? 'bg-[#8AB4F8]/20 text-[#8AB4F8]' : 'hover:bg-white/10 text-zinc-400 hover:text-white'}`}
+                  className={`p-2 rounded-full transition relative ${toolsOpen || isImageGenMode || (lockActive && lockedPerson) ? 'bg-[#8AB4F8]/20 text-[#8AB4F8]' : 'hover:bg-white/10 text-zinc-400 hover:text-white'}`}
                   title="Pro Camera, Person Lock & AI Tools"
                 >
                   <SlidersHorizontal className="w-4 h-4" />
-                  {(isImageGenMode || lockedPerson) && <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-amber-400" />}
+                  {(isImageGenMode || (lockActive && lockedPerson)) && <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-amber-400" />}
                 </button>
-                {(isImageGenMode || lockedPerson) && (
+                {(isImageGenMode || (lockActive && lockedPerson)) && (
                   <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#8AB4F8]/15 text-[#8AB4F8] font-medium">
-                    {lockedPerson ? (poseDressRef ? 'Face Lock + Pose' : 'Person Locked') : 'Photo Mode'}
+                    {lockActive && lockedPerson ? (poseDressRef ? 'Locked + Pose/Dress' : 'Person Locked') : 'Photo Mode'}
                   </span>
                 )}
               </div>
@@ -814,7 +865,7 @@ export function ChatView({
               {isSending ? (
                 <button onClick={handleStop} title="Stop" className="p-2.5 rounded-full bg-red-500/20 text-red-300 border border-red-500/40"><Square className="w-4 h-4 fill-current" /></button>
               ) : (
-                <button onClick={() => handleSend()} disabled={!input.trim() && !lockedPerson && !poseDressRef && attachments.length === 0} className="p-2.5 rounded-full bg-[#8AB4F8] text-zinc-950 hover:opacity-90 disabled:opacity-35"><Send className="w-4 h-4" /></button>
+                <button onClick={() => handleSend()} disabled={!input.trim() && !(lockActive && lockedPerson) && attachments.length === 0} className="p-2.5 rounded-full bg-[#8AB4F8] text-zinc-950 hover:opacity-90 disabled:opacity-35"><Send className="w-4 h-4" /></button>
               )}
             </div>
           </div>
