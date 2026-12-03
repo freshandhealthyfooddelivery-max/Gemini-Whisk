@@ -1,12 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Clapperboard, Download, Film, ImagePlus, Loader2, Play, Sparkles, Trash2, Video, X,
+  Clapperboard, Download, Film, ImagePlus, Loader2, Lock, Play, Sparkles,
+  Trash2, UserCheck, Video, X,
 } from 'lucide-react';
 import {
-  FlowCameraMotion, FlowGeneration, FlowModeType, ImageAttachment, UsageUpdate,
+  FlowCameraMotion, FlowGeneration, FlowModeType, IdentityLockMode, ImageAttachment,
 } from '../types';
 import {
-  enhancePromptWithGemini, FLOW_MODELS, pollFlowVideoStatus, startFlowVideo,
+  enhancePromptWithGemini, FLOW_MODELS, IDENTITY_LOCK_MODES,
+  pollFlowVideoStatus, startFlowVideo,
 } from '../services/gemini';
 import { fileToOptimizedAttachment } from '../utils/image';
 import { renderFlowMotionVideo } from '../utils/flowRenderer';
@@ -16,7 +18,6 @@ interface FlowStudioProps {
   history: FlowGeneration[];
   onSaveGeneration: (gen: FlowGeneration) => void;
   onDeleteGeneration: (id: string) => void;
-  onUsageUpdate?: (usage?: UsageUpdate) => void;
   incomingImage: ImageAttachment | null;
   onClearIncomingImage: () => void;
   darkMode: boolean;
@@ -33,7 +34,7 @@ const CAMERA_MOTIONS: Array<{ value: FlowCameraMotion; label: string }> = [
 ];
 
 export function FlowStudio({
-  apiKey, history, onSaveGeneration, onDeleteGeneration, onUsageUpdate,
+  apiKey, history, onSaveGeneration, onDeleteGeneration,
   incomingImage, onClearIncomingImage, darkMode,
 }: FlowStudioProps) {
   const [flowMode, setFlowMode] = useState<FlowModeType>('text-to-video');
@@ -43,6 +44,9 @@ export function FlowStudio({
   const [durationSec, setDurationSec] = useState(6);
   const [resolution, setResolution] = useState<'720p' | '1080p'>('720p');
   const [cameraMotion, setCameraMotion] = useState<FlowCameraMotion>('dolly-in');
+
+  const [lockedPerson, setLockedPerson] = useState<ImageAttachment | null>(null);
+  const [identityLockMode, setIdentityLockMode] = useState<IdentityLockMode>('face-only');
   const [refImages, setRefImages] = useState<ImageAttachment[]>([]);
 
   const [loading, setLoading] = useState(false);
@@ -53,20 +57,26 @@ export function FlowStudio({
   const [editInstruction, setEditInstruction] = useState('');
 
   const fileRef = useRef<HTMLInputElement>(null);
+  const lockPersonRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (incomingImage) {
+      setLockedPerson(incomingImage);
       setFlowMode('frames-to-video');
-      setRefImages((prev) => [incomingImage, ...prev].slice(0, 6));
       onClearIncomingImage();
     }
   }, [incomingImage, onClearIncomingImage]);
 
-  const handleAttach = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleAttach = async (e: React.ChangeEvent<HTMLInputElement>, isLockSlot = false) => {
     const files = Array.from(e.target.files || []);
     e.target.value = '';
-    const converted = await Promise.all(files.map((f) => fileToOptimizedAttachment(f, 720)));
-    setRefImages((prev) => [...prev, ...converted].slice(0, 6));
+    if (!files.length) return;
+    const converted = await Promise.all(files.map((f) => fileToOptimizedAttachment(f, 512)));
+    if (isLockSlot) {
+      setLockedPerson(converted[0]);
+    } else {
+      setRefImages((prev) => [...prev, ...converted].slice(0, 5));
+    }
   };
 
   const handleEnhance = async () => {
@@ -84,6 +94,10 @@ export function FlowStudio({
     setLoading(true);
     setStatusLabel('Starting Flow engine...');
 
+    const allRefs: ImageAttachment[] = [];
+    if (lockedPerson) allRefs.push(lockedPerson);
+    allRefs.push(...refImages);
+
     try {
       const startRes = await startFlowVideo({
         apiKey,
@@ -93,16 +107,15 @@ export function FlowStudio({
         durationSec,
         resolution,
         cameraMotion,
-        refImages,
+        identityLockMode: lockedPerson ? identityLockMode : 'loose',
+        refImages: allRefs,
         previousInteractionId: prevInteractionId,
       });
-
-      onUsageUpdate?.(startRes.usage);
 
       let finalVideoUrl = '';
       let finalMime = 'video/mp4';
       const finalInteractionId = startRes.interactionId;
-      let thumb: ImageAttachment | undefined = refImages[0];
+      let thumb: ImageAttachment | undefined = allRefs[0];
 
       if (startRes.status === 'completed' && startRes.mode === 'video' && startRes.videoBase64) {
         finalMime = startRes.mimeType || 'video/mp4';
@@ -143,7 +156,6 @@ export function FlowStudio({
         resolution,
         cameraMotion,
         engineUsed: startRes.engineUsed,
-        usageLabel: startRes.usage?.costLabel,
         interactionId: finalInteractionId,
         createdAt: Date.now(),
       };
@@ -158,11 +170,11 @@ export function FlowStudio({
   };
 
   const handleGenerate = () => {
-    if (!prompt.trim() && refImages.length === 0) {
-      setError('Enter a video scene prompt or attach reference frames.');
+    if (!prompt.trim() && !lockedPerson && refImages.length === 0) {
+      setError('Enter a video scene prompt or attach a locked person / frame.');
       return;
     }
-    runVideoJob(prompt.trim() || 'Animate this scene naturally with smooth cinematic camera motion');
+    runVideoJob(prompt.trim() || 'Animate this exact person naturally with smooth cinematic motion');
   };
 
   const handleDownloadVideo = (gen: FlowGeneration) => {
@@ -174,7 +186,8 @@ export function FlowStudio({
 
   return (
     <div className="flex-1 overflow-y-auto px-4 sm:px-8 py-5 max-w-6xl w-full mx-auto space-y-5 safe-bottom">
-      <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" multiple className="hidden" onChange={handleAttach} />
+      <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" multiple className="hidden" onChange={(e) => handleAttach(e, false)} />
+      <input ref={lockPersonRef} type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(e) => handleAttach(e, true)} />
 
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
@@ -219,11 +232,43 @@ export function FlowStudio({
         })}
       </div>
 
+      <div className={`rounded-2xl border p-3 flex flex-wrap items-center justify-between gap-2 ${darkMode ? 'bg-[#1E1F20] border-amber-500/30' : 'bg-amber-50 border-amber-200'}`}>
+        <div className="flex items-center gap-2.5">
+          {lockedPerson ? (
+            <div className="relative">
+              <img src={lockedPerson.previewUrl} alt="Locked person" className="w-11 h-11 rounded-xl object-cover border border-amber-400/60" />
+              <button onClick={() => setLockedPerson(null)} className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-black text-white flex items-center justify-center"><X className="w-2.5 h-2.5" /></button>
+            </div>
+          ) : (
+            <div className="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-300 flex items-center justify-center"><Lock className="w-4 h-4" /></div>
+          )}
+          <div>
+            <div className="text-xs font-semibold text-amber-300">100% Person Identity Lock (Flow)</div>
+            <div className="text-[11px] text-zinc-400">Keep the main person unchanged while changing outfit, pose &amp; video scene</div>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={identityLockMode}
+            onChange={(e) => setIdentityLockMode(e.target.value as IdentityLockMode)}
+            className="px-2.5 py-1.5 rounded-xl text-[11px] bg-[#131314] border border-[#333537] text-amber-200 outline-none"
+          >
+            {IDENTITY_LOCK_MODES.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+          </select>
+          <button
+            onClick={() => lockPersonRef.current?.click()}
+            className="px-3 py-1.5 rounded-xl bg-amber-500/20 border border-amber-500/40 text-amber-200 text-xs font-medium flex items-center gap-1.5"
+          >
+            <UserCheck className="w-3.5 h-3.5" /> {lockedPerson ? 'Change Person' : 'Lock Person'}
+          </button>
+        </div>
+      </div>
+
       <div className={`rounded-3xl border p-4 space-y-3 ${darkMode ? 'bg-[#1E1F20] border-[#333537]' : 'bg-white border-zinc-200 shadow-sm'}`}>
         {flowMode !== 'text-to-video' && (
           <div className="space-y-2">
             <div className="flex items-center justify-between text-xs text-zinc-400">
-              <span>{flowMode === 'frames-to-video' ? 'Start / End Frame References (up to 2)' : 'Character & Scene Ingredients (up to 6)'}</span>
+              <span>{flowMode === 'frames-to-video' ? 'Extra Scene / End Frame References' : 'Extra Scene & Style Ingredients'}</span>
               <button onClick={() => fileRef.current?.click()} className="px-3 py-1 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center gap-1.5">
                 <ImagePlus className="w-3.5 h-3.5" /> Add Frame
               </button>
@@ -245,7 +290,7 @@ export function FlowStudio({
           rows={3}
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
-          placeholder="Describe your cinematic scene, subject action, lighting, and sound..."
+          placeholder="Describe your cinematic scene, dress, body language, action, lighting, and sound..."
           className="w-full bg-transparent px-2 py-1 text-sm outline-none resize-none placeholder:text-zinc-500"
         />
 
@@ -298,13 +343,8 @@ export function FlowStudio({
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-teal-300 font-medium">
-                      <span>{activeGen.engineUsed} • {activeGen.aspectRatio} • {activeGen.durationSec}s</span>
-                      {activeGen.usageLabel && (
-                        <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[10px]">
-                          {activeGen.usageLabel}
-                        </span>
-                      )}
+                    <div className="text-xs text-teal-300 font-medium">
+                      {activeGen.engineUsed} • {activeGen.aspectRatio} • {activeGen.durationSec}s
                     </div>
                     <p className="text-sm text-zinc-200">{activeGen.prompt}</p>
                   </div>
@@ -361,4 +401,4 @@ export function FlowStudio({
       )}
     </div>
   );
-      }
+    }
