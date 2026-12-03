@@ -1,15 +1,18 @@
 import React, { useRef, useState } from 'react';
 import {
   Plus, Upload, Type, Dices, X, Sparkles, Download, Wand2, RefreshCw,
-  User as UserIcon, Mountain, Palette, Loader2, Lock, Unlock, Trash2, ZoomIn, Film,
+  User as UserIcon, Mountain, Palette, Loader2, Lock, Unlock, Trash2,
+  ZoomIn, Film, SlidersHorizontal,
 } from 'lucide-react';
 import {
-  AspectRatio, ImageAttachment, RealismStyle, ResolutionTier, UsageUpdate,
-  WhiskCardItem, WhiskCategory, WhiskGeneration,
+  AspectRatio, IdentityLockMode, ImageAttachment, ProCameraOptions,
+  RealismStyle, ResolutionTier, WhiskCardItem, WhiskCategory, WhiskGeneration,
 } from '../types';
 import {
-  ASPECT_RATIOS, CAMERA_PRESETS, describeReferenceImage, enhancePromptWithGemini,
-  generateWhiskComposition, IMAGE_MODELS, REALISM_MODES, RESOLUTION_TIERS,
+  ASPECT_RATIOS, CAMERA_BODIES, CAMERA_PRESETS, COLOR_GRADES,
+  describeReferenceImage, enhancePromptWithGemini, generateWhiskComposition,
+  GUIDANCE_LEVELS, IDENTITY_LOCK_MODES, IMAGE_MODELS, LIGHTING_PRESETS,
+  REALISM_MODES, RESOLUTION_TIERS, SHOT_FRAMINGS,
 } from '../services/gemini';
 import { downloadImage, fileToOptimizedAttachment } from '../utils/image';
 import { LightboxItem } from './ImageLightbox';
@@ -33,7 +36,6 @@ interface WhiskStudioProps {
   history: WhiskGeneration[];
   onSaveGeneration: (gen: WhiskGeneration) => void;
   onDeleteGeneration: (id: string) => void;
-  onUsageUpdate?: (usage?: UsageUpdate) => void;
   incomingImage: ImageAttachment | null;
   onClearIncomingImage: () => void;
   onSendToFlow?: (image: ImageAttachment) => void;
@@ -74,7 +76,7 @@ const CATEGORY_META: Record<WhiskCategory, { title: string; subtitle: string; ba
 export function WhiskStudio({
   apiKey, imageModel, resolutionTier, aspectRatio, realismMode, cameraPreset, seedInput, lockSeed,
   onChangeImageModel, onChangeResolution, onChangeAspectRatio, onChangeRealismMode, onChangeCameraPreset,
-  onChangeSeedInput, onChangeLockSeed, history, onSaveGeneration, onDeleteGeneration, onUsageUpdate,
+  onChangeSeedInput, onChangeLockSeed, history, onSaveGeneration, onDeleteGeneration,
   incomingImage, onClearIncomingImage, onSendToFlow, onOpenLightbox, darkMode, isDesktopView = false,
 }: WhiskStudioProps) {
   const [cards, setCards] = useState<WhiskCardItem[]>([]);
@@ -84,8 +86,16 @@ export function WhiskStudio({
   const [negativePrompt, setNegativePrompt] = useState('');
   const [variations, setVariations] = useState<1 | 2 | 4>(1);
   const [strictLockAll, setStrictLockAll] = useState(true);
-  const [enhancing, setEnhancing] = useState(false);
+  const [identityLockMode, setIdentityLockMode] = useState<IdentityLockMode>('face-only');
+  const [proOpen, setProOpen] = useState(false);
 
+  const [cameraBody, setCameraBody] = useState('auto');
+  const [lightingPreset, setLightingPreset] = useState('auto');
+  const [shotFraming, setShotFraming] = useState('auto');
+  const [colorGrade, setColorGrade] = useState('auto');
+  const [guidanceScale, setGuidanceScale] = useState<number>(5.0);
+
+  const [enhancing, setEnhancing] = useState(false);
   const [loading, setLoading] = useState(false);
   const [describingId, setDescribingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -111,7 +121,7 @@ export function WhiskStudio({
     if (!file) return;
     e.target.value = '';
     try {
-      const attachment = await fileToOptimizedAttachment(file, 720);
+      const attachment = await fileToOptimizedAttachment(file, 512);
       setCards((prev) => [...prev, { id: crypto.randomUUID(), category: uploadTargetCategory.current, text: '', image: attachment, locked: true }]);
       setActiveAddingCategory(null);
     } catch (err: unknown) {
@@ -158,6 +168,16 @@ export function WhiskStudio({
     setCards((prev) => [...prev, { id: crypto.randomUUID(), category, text: label, image, locked: true }]);
   };
 
+  const proCamera: ProCameraOptions = {
+    cameraBody,
+    lightingPreset,
+    shotFraming,
+    colorGrade,
+    guidanceScale,
+    negativePrompt: negativePrompt.trim() || undefined,
+    identityLockMode: strictLockAll ? identityLockMode : 'loose',
+  };
+
   const handleGenerateWhisk = async () => {
     if (cards.length === 0 && !extraPrompt.trim()) {
       setError('Add at least one Subject, Scene, Style, or prompt to generate.');
@@ -171,14 +191,12 @@ export function WhiskStudio({
         Array.from({ length: variations }).map((_, idx) =>
           generateWhiskComposition({
             apiKey, model: imageModel, subjects, scenes, styles, extraPrompt, negativePrompt,
-            aspectRatio, resolutionTier, realismMode, cameraPreset,
+            aspectRatio, resolutionTier, realismMode, cameraPreset, proCamera,
             seed: baseSeed !== undefined ? baseSeed + idx : undefined,
             strictLockAll,
           })
         )
       );
-
-      results.forEach((r) => onUsageUpdate?.(r.usage));
 
       const newGens: WhiskGeneration[] = results.map((r) => ({
         id: crypto.randomUUID(),
@@ -188,7 +206,6 @@ export function WhiskStudio({
         aspectRatio,
         resolutionTier,
         model: r.modelUsed || imageModel,
-        usageLabel: r.usage?.costLabel,
         seed: r.seed,
         createdAt: Date.now(),
       }));
@@ -213,11 +230,10 @@ export function WhiskStudio({
       const result = await generateWhiskComposition({
         apiKey, model: imageModel, subjects, scenes, styles, extraPrompt: '',
         aspectRatio: selectedGen.aspectRatio, resolutionTier: selectedGen.resolutionTier || resolutionTier,
-        realismMode, cameraPreset,
+        realismMode, cameraPreset, proCamera,
         seed: lockSeed && selectedGen.seed ? selectedGen.seed : undefined,
         refineSourceImage: selectedGen.image, refineInstruction: refineText.trim(),
       });
-      onUsageUpdate?.(result.usage);
       const gen: WhiskGeneration = {
         id: crypto.randomUUID(),
         image: result.images[0],
@@ -226,7 +242,6 @@ export function WhiskStudio({
         aspectRatio: selectedGen.aspectRatio,
         resolutionTier: selectedGen.resolutionTier || resolutionTier,
         model: result.modelUsed || imageModel,
-        usageLabel: result.usage?.costLabel,
         seed: result.seed,
         createdAt: Date.now(),
       };
@@ -330,7 +345,7 @@ export function WhiskStudio({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button onClick={() => setStrictLockAll((v) => !v)} className={`px-3.5 py-2 rounded-full border text-xs font-medium flex items-center gap-1.5 transition ${strictLockAll ? 'bg-amber-500/20 border-amber-500/40 text-amber-300' : 'border-[#333537] text-zinc-400'}`}>
-            {strictLockAll ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />} {strictLockAll ? 'Ref Lock: ON' : 'Ref Lock: OFF'}
+            {strictLockAll ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />} {strictLockAll ? 'Person Lock: ON' : 'Lock: OFF'}
           </button>
           <button onClick={() => { handleRandomPreset('subject'); handleRandomPreset('scene'); handleRandomPreset('style'); }} className="px-4 py-2 rounded-full border border-[#333537] hover:bg-white/5 text-xs font-medium flex items-center gap-2">
             <Dices className="w-4 h-4 text-[#8AB4F8]" /> Surprise Me
@@ -351,54 +366,82 @@ export function WhiskStudio({
         ))}
       </div>
 
+      {/* CLEAN WHISK COMPOSER WITH HIDDEN PRO CAMERA ICON */}
       <div className={`rounded-3xl border p-4 space-y-3 ${darkMode ? 'bg-[#1E1F20] border-[#333537]' : 'bg-white border-zinc-200 shadow-sm'}`}>
         <div className="flex items-center gap-2">
-          <input type="text" value={extraPrompt} onChange={(e) => setExtraPrompt(e.target.value)} placeholder="Extra details (pose, expression, lighting, clothing)..." className="flex-1 bg-transparent px-3 py-2 text-sm outline-none placeholder:text-zinc-500" />
+          <input type="text" value={extraPrompt} onChange={(e) => setExtraPrompt(e.target.value)} placeholder="Extra details (new dress, body language, pose, lighting)..." className="flex-1 bg-transparent px-3 py-2 text-sm outline-none placeholder:text-zinc-500" />
           <button onClick={handleEnhanceExtra} disabled={enhancing || !extraPrompt.trim()} className="px-3 py-1.5 rounded-full bg-purple-500/15 text-purple-300 text-xs flex items-center gap-1 disabled:opacity-40">
             <Sparkles className={`w-3.5 h-3.5 ${enhancing ? 'animate-spin' : ''}`} /> Enhance
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <select value={imageModel} onChange={(e) => onChangeImageModel(e.target.value)} className={`px-3 py-2 rounded-full text-xs font-medium border outline-none max-w-[250px] ${darkMode ? 'bg-[#131314] border-[#8AB4F8]/40 text-[#8AB4F8]' : 'bg-zinc-100 border-zinc-300'}`}>
-            {IMAGE_MODELS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
-          </select>
+        {proOpen && (
+          <div className="pt-2.5 border-t border-white/10 space-y-2.5">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <select value={imageModel} onChange={(e) => onChangeImageModel(e.target.value)} className={`px-3 py-1.5 rounded-xl text-xs border outline-none ${darkMode ? 'bg-[#131314] border-[#8AB4F8]/40 text-[#8AB4F8]' : 'bg-zinc-100 border-zinc-300'}`}>
+                {IMAGE_MODELS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+              </select>
+              <select value={identityLockMode} onChange={(e) => setIdentityLockMode(e.target.value as IdentityLockMode)} className="px-3 py-1.5 rounded-xl text-xs bg-[#131314] border border-amber-500/40 text-amber-200 outline-none">
+                {IDENTITY_LOCK_MODES.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+              </select>
+              <select value={realismMode} onChange={(e) => onChangeRealismMode(e.target.value as RealismStyle)} className="px-3 py-1.5 rounded-xl text-xs bg-[#131314] border border-blue-500/40 text-blue-200 outline-none">
+                {REALISM_MODES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
+              </select>
+              <select value={cameraBody} onChange={(e) => setCameraBody(e.target.value)} className="px-3 py-1.5 rounded-xl text-xs bg-[#131314] border border-[#333537] outline-none">
+                {CAMERA_BODIES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+              </select>
+              <select value={cameraPreset} onChange={(e) => onChangeCameraPreset(e.target.value)} className="px-3 py-1.5 rounded-xl text-xs bg-[#131314] border border-[#333537] outline-none">
+                {CAMERA_PRESETS.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+              </select>
+              <select value={lightingPreset} onChange={(e) => setLightingPreset(e.target.value)} className="px-3 py-1.5 rounded-xl text-xs bg-[#131314] border border-[#333537] outline-none">
+                {LIGHTING_PRESETS.map((l) => <option key={l.value} value={l.value}>{l.label}</option>)}
+              </select>
+              <select value={shotFraming} onChange={(e) => setShotFraming(e.target.value)} className="px-3 py-1.5 rounded-xl text-xs bg-[#131314] border border-[#333537] outline-none">
+                {SHOT_FRAMINGS.map((f) => <option key={f.value} value={f.value}>{f.label}</option>)}
+              </select>
+              <select value={colorGrade} onChange={(e) => setColorGrade(e.target.value)} className="px-3 py-1.5 rounded-xl text-xs bg-[#131314] border border-[#333537] outline-none">
+                {COLOR_GRADES.map((g) => <option key={g.value} value={g.value}>{g.label}</option>)}
+              </select>
+              <select value={resolutionTier} onChange={(e) => onChangeResolution(e.target.value as ResolutionTier)} className="px-3 py-1.5 rounded-xl text-xs bg-[#131314] border border-purple-500/40 text-purple-200 font-semibold outline-none">
+                {RESOLUTION_TIERS.map((t) => <option key={t} value={t}>Quality: {t}</option>)}
+              </select>
+              <select value={aspectRatio} onChange={(e) => onChangeAspectRatio(e.target.value as AspectRatio)} className="px-3 py-1.5 rounded-xl text-xs bg-[#131314] border border-[#333537] outline-none">
+                {ASPECT_RATIOS.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
+              </select>
+              <select value={guidanceScale} onChange={(e) => setGuidanceScale(Number(e.target.value))} className="px-3 py-1.5 rounded-xl text-xs bg-[#131314] border border-[#333537] outline-none">
+                {GUIDANCE_LEVELS.map((g) => <option key={g.value} value={g.value}>Prompt: {g.label}</option>)}
+              </select>
+              <select value={variations} onChange={(e) => setVariations(Number(e.target.value) as 1 | 2 | 4)} className="px-3 py-1.5 rounded-xl text-xs bg-[#131314] border border-emerald-500/40 text-emerald-300 font-semibold outline-none">
+                <option value={1}>1 Image</option>
+                <option value={2}>2 Variations</option>
+                <option value={4}>4 Variations</option>
+              </select>
+            </div>
 
-          <select value={realismMode} onChange={(e) => onChangeRealismMode(e.target.value as RealismStyle)} className={`px-3 py-2 rounded-full text-xs font-medium border outline-none ${darkMode ? 'bg-[#131314] border-blue-500/40 text-blue-200' : 'bg-zinc-100 border-zinc-300'}`}>
-            {REALISM_MODES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
-          </select>
-
-          <select value={cameraPreset} onChange={(e) => onChangeCameraPreset(e.target.value)} className={`px-3 py-2 rounded-full text-xs font-medium border outline-none ${darkMode ? 'bg-[#131314] border-[#333537] text-zinc-200' : 'bg-zinc-100 border-zinc-300'}`}>
-            {CAMERA_PRESETS.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
-          </select>
-
-          <select value={resolutionTier} onChange={(e) => onChangeResolution(e.target.value as ResolutionTier)} className={`px-3 py-2 rounded-full text-xs font-semibold border outline-none ${darkMode ? 'bg-[#131314] border-purple-500/40 text-purple-200' : 'bg-zinc-100 border-zinc-300'}`}>
-            {RESOLUTION_TIERS.map((t) => <option key={t} value={t}>{t}</option>)}
-          </select>
-
-          <select value={aspectRatio} onChange={(e) => onChangeAspectRatio(e.target.value as AspectRatio)} className={`px-3 py-2 rounded-full text-xs font-medium border outline-none ${darkMode ? 'bg-[#131314] border-[#333537] text-zinc-200' : 'bg-zinc-100 border-zinc-300'}`}>
-            {ASPECT_RATIOS.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
-          </select>
-
-          <select value={variations} onChange={(e) => setVariations(Number(e.target.value) as 1 | 2 | 4)} className={`px-3 py-2 rounded-full text-xs font-semibold border outline-none ${darkMode ? 'bg-[#131314] border-emerald-500/40 text-emerald-300' : 'bg-zinc-100 border-zinc-300'}`}>
-            <option value={1}>1 Image</option>
-            <option value={2}>2 Variations</option>
-            <option value={4}>4 Variations</option>
-          </select>
-
-          <div className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs ${darkMode ? 'bg-[#131314] border-[#333537]' : 'bg-zinc-100 border-zinc-300'}`}>
-            <span className="text-zinc-500 text-[11px]">Seed</span>
-            <input type="number" value={seedInput} onChange={(e) => onChangeSeedInput(e.target.value)} placeholder="Auto" className="w-20 bg-transparent text-xs outline-none" />
-            <button onClick={() => onChangeSeedInput(String(Math.floor(Math.random() * 99999999)))} className="text-zinc-400 hover:text-white"><Dices className="w-3.5 h-3.5" /></button>
-            <button onClick={() => onChangeLockSeed(!lockSeed)} className={lockSeed ? 'text-[#8AB4F8]' : 'text-zinc-500'}>{lockSeed ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}</button>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs ${darkMode ? 'bg-[#131314] border-[#333537]' : 'bg-zinc-100 border-zinc-300'}`}>
+                <span className="text-zinc-500 text-[11px]">Seed</span>
+                <input type="number" value={seedInput} onChange={(e) => onChangeSeedInput(e.target.value)} placeholder="Auto" className="w-20 bg-transparent text-xs outline-none" />
+                <button onClick={() => onChangeSeedInput(String(Math.floor(Math.random() * 99999999)))} className="text-zinc-400 hover:text-white"><Dices className="w-3.5 h-3.5" /></button>
+                <button onClick={() => onChangeLockSeed(!lockSeed)} className={lockSeed ? 'text-[#8AB4F8]' : 'text-zinc-500'}>{lockSeed ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}</button>
+              </div>
+              <input type="text" value={negativePrompt} onChange={(e) => setNegativePrompt(e.target.value)} placeholder="Negative (avoid: blur, plastic skin, watermark, extra fingers)..." className={`flex-1 min-w-[200px] px-3.5 py-1.5 rounded-xl text-xs border outline-none ${darkMode ? 'bg-[#131314] border-[#333537] placeholder:text-zinc-600' : 'bg-zinc-50 border-zinc-200'}`} />
+            </div>
           </div>
+        )}
 
-          <button onClick={handleGenerateWhisk} disabled={loading} className="ml-auto px-6 py-2.5 rounded-full gemini-sparkle-bg text-white text-sm font-semibold flex items-center gap-2 hover:opacity-95 transition disabled:opacity-50 shadow-lg">
+        <div className="flex items-center justify-between gap-2 pt-1">
+          <button
+            onClick={() => setProOpen((o) => !o)}
+            className={`px-3.5 py-2 rounded-full text-xs font-medium border flex items-center gap-1.5 transition ${proOpen ? 'bg-[#8AB4F8]/20 text-[#8AB4F8] border-[#8AB4F8]/50' : 'border-[#333537] text-zinc-300 hover:bg-white/5'}`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" /> {proOpen ? 'Hide Pro Camera' : 'Pro Camera & Settings'}
+          </button>
+
+          <button onClick={handleGenerateWhisk} disabled={loading} className="px-6 py-2.5 rounded-full gemini-sparkle-bg text-white text-sm font-semibold flex items-center gap-2 hover:opacity-95 transition disabled:opacity-50 shadow-lg">
             {loading ? <><Loader2 className="w-4 h-4 animate-spin" /> Creating...</> : <><Wand2 className="w-4 h-4" /> Whisk It</>}
           </button>
         </div>
-
-        <input type="text" value={negativePrompt} onChange={(e) => setNegativePrompt(e.target.value)} placeholder="Negative prompt (avoid: blurry, plastic skin, watermark, extra fingers)..." className={`w-full px-3.5 py-2 rounded-2xl text-xs border outline-none ${darkMode ? 'bg-[#131314] border-[#333537] placeholder:text-zinc-600' : 'bg-zinc-50 border-zinc-200'}`} />
       </div>
 
       {error && <div className="rounded-2xl bg-red-500/10 border border-red-500/30 px-4 py-3 text-xs text-red-300">{error}</div>}
@@ -434,11 +477,6 @@ export function WhiskStudio({
                     <div>
                       <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1">
                         <span className="text-xs uppercase tracking-wider text-zinc-400 font-semibold">{selectedGen.model} • {selectedGen.resolutionTier || resolutionTier}</span>
-                        {selectedGen.usageLabel && (
-                          <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[10px]">
-                            {selectedGen.usageLabel}
-                          </span>
-                        )}
                         {selectedGen.seed !== undefined && (
                           <button onClick={() => { onChangeSeedInput(String(selectedGen.seed)); onChangeLockSeed(true); }} className="px-2.5 py-0.5 rounded-full bg-blue-500/15 text-[#8AB4F8] text-[11px] flex items-center gap-1">
                             <Lock className="w-3 h-3" /> Seed: {selectedGen.seed}
