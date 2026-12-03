@@ -237,4 +237,593 @@ export function ChatView({
       role: 'model',
       text: params.useImageGen ? `Creating ${variations}x ${resolutionTier} pro photograph...` : 'Thinking...',
       timestamp: Date.now(),
-      modelUsed: params.useImageGen ? imageMo
+      modelUsed: params.useImageGen ? imageModel : chatModel,
+    };
+
+    const baseMessages = [...params.historyPrefix, userMsg];
+    onUpdateMessages([...baseMessages, initialModelMsg], userMsg.text);
+    setIsSending(true);
+
+    const proCamera = buildProCamera(params.hasPoseDress);
+
+    try {
+      const baseSeed = seedInput.trim() !== '' && !Number.isNaN(Number(seedInput)) ? Number(seedInput) : undefined;
+      if (params.useImageGen) {
+        const results = await Promise.all(
+          Array.from({ length: variations }).map((_, idx) =>
+            generateChatImage({
+              apiKey, model: imageModel, prompt: userMsg.text, attachments: params.promptImages,
+              aspectRatio, resolutionTier, realismMode, cameraPreset, proCamera,
+              seed: baseSeed !== undefined ? baseSeed + idx : undefined,
+              strictLock: params.promptImages.length > 0 && identityLockMode !== 'loose',
+              signal: controller.signal,
+            })
+          )
+        );
+        const allImages = results.flatMap((r) => r.images);
+        const primarySeed = results[0]?.seed;
+        if (primarySeed !== undefined && !lockSeed) onChangeSeedInput(String(primarySeed));
+        onUpdateMessages([
+          ...baseMessages,
+          {
+            ...initialModelMsg,
+            text: results[0]?.text || 'Generated image:',
+            images: allImages,
+            seedUsed: primarySeed,
+            modelUsed: results[0]?.modelUsed || imageModel,
+            resolutionTier,
+            aspectRatio,
+          },
+        ]);
+      } else {
+        const result = await streamGeminiChat({
+          apiKey, model: chatModel, history: params.historyPrefix, prompt: userMsg.text,
+          attachments: params.promptImages, systemInstruction: activeGem.systemInstruction,
+          imageModel, aspectRatio, resolutionTier, realismMode, cameraPreset, proCamera, seed: baseSeed,
+          signal: controller.signal,
+          onChunk: (partial) => onUpdateMessages([...baseMessages, { ...initialModelMsg, text: partial }]),
+        });
+        if (result.seed !== undefined && !lockSeed) onChangeSeedInput(String(result.seed));
+        onUpdateMessages([
+          ...baseMessages,
+          {
+            ...initialModelMsg,
+            text: result.text,
+            images: result.images,
+            seedUsed: result.seed,
+            modelUsed: result.modelUsed || chatModel,
+            resolutionTier: result.images?.length ? resolutionTier : undefined,
+            aspectRatio: result.images?.length ? aspectRatio : undefined,
+          },
+        ]);
+      }
+    } catch (err: unknown) {
+      if (controller.signal.aborted) {
+        onUpdateMessages([...baseMessages, { ...initialModelMsg, text: 'Generation stopped.' }]);
+      } else {
+        onUpdateMessages([...baseMessages, { ...initialModelMsg, text: err instanceof Error ? err.message : 'Something went wrong.', isError: true }]);
+      }
+    } finally {
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        setIsSending(false);
+      }
+    }
+  };
+
+  const handleSend = async (overridePrompt?: string, overrideImageMode?: boolean) => {
+    const text = (overridePrompt ?? input).trim();
+    const combinedImages: ImageAttachment[] = [];
+    if (lockedPerson) combinedImages.push(lockedPerson);
+    if (poseDressRef) combinedImages.push(poseDressRef);
+    combinedImages.push(...attachments);
+
+    const hasPoseDress = Boolean(lockedPerson && poseDressRef);
+    const useImageGen = overrideImageMode ?? (isImageGenMode || Boolean(lockedPerson));
+
+    if ((!text && combinedImages.length === 0) || isSending) return;
+
+    if (!overridePrompt) setInput('');
+    setAttachments([]);
+    setToolsOpen(false);
+
+    await executePrompt({
+      historyPrefix: messages,
+      promptText: text,
+      promptImages: combinedImages,
+      useImageGen,
+      hasPoseDress,
+    });
+  };
+
+  const startEditingMessage = (msg: ChatMessage) => {
+    if (isSending) handleStop();
+    setEditingMsgId(msg.id);
+    setEditDraftText(msg.text);
+    setEditDraftImages(msg.images ? [...msg.images] : []);
+  };
+
+  const submitEditedMessage = async (msgIndex: number) => {
+    if (!editDraftText.trim() && editDraftImages.length === 0) return;
+    const historyPrefix = messages.slice(0, msgIndex);
+    const nextText = editDraftText.trim();
+    const nextImgs = [...editDraftImages];
+    const nextMsg = messages[msgIndex + 1];
+    const wasImg = Boolean(nextMsg?.images?.length) || isImageGenMode;
+    setEditingMsgId(null);
+    await executePrompt({
+      historyPrefix,
+      promptText: nextText,
+      promptImages: nextImgs,
+      useImageGen: wasImg,
+      hasPoseDress: Boolean(lockedPerson && poseDressRef),
+    });
+  };
+
+  const handleRegenerateResponse = async (modelMsgIndex: number) => {
+    const prevUserIndex = modelMsgIndex - 1;
+    const prevUser = messages[prevUserIndex];
+    if (!prevUser || prevUser.role !== 'user') return;
+    const wasImage = Boolean(messages[modelMsgIndex]?.images?.length) || isImageGenMode;
+    await executePrompt({
+      historyPrefix: messages.slice(0, prevUserIndex),
+      promptText: prevUser.text,
+      promptImages: prevUser.images ?? [],
+      useImageGen: wasImage,
+      hasPoseDress: Boolean(lockedPerson && poseDressRef),
+    });
+  };
+
+  const handleCopy = async (id: string, text: string) => {
+    await navigator.clipboard.writeText(text);
+    setCopiedId(id);
+    setTimeout(() => setCopiedId(null), 1500);
+  };
+
+  const handleSpeak = (text: string) => {
+    if (!('speechSynthesis' in window)) return;
+    window.speechSynthesis.cancel();
+    window.speechSynthesis.speak(new SpeechSynthesisUtterance(text));
+  };
+
+  const handleVoiceInput = () => {
+    const win = window as unknown as {
+      SpeechRecognition?: new () => { lang: string; onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void; onend: () => void; onerror: () => void; start: () => void };
+      webkitSpeechRecognition?: new () => { lang: string; onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void; onend: () => void; onerror: () => void; start: () => void };
+    };
+    const SR = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (!SR) return;
+    const rec = new SR();
+    rec.lang = voiceLang;
+    setListening(true);
+    rec.onresult = (e) => {
+      const t = e.results[0]?.[0]?.transcript || '';
+      setInput((prev) => (prev ? `${prev} ${t}` : t));
+    };
+    rec.onend = () => setListening(false);
+    rec.onerror = () => setListening(false);
+    rec.start();
+  };
+
+  return (
+    <div className="flex-1 flex flex-col min-h-0">
+      {/* CLEAN SINGLE HIDDEN ICON MENU FOR MODELS + WHISK + FLOW */}
+      <div className="px-4 sm:px-6 pt-2 pb-1 flex items-center justify-between gap-2 relative" ref={topMenuRef}>
+        <button
+          onClick={() => setTopMenuOpen((o) => !o)}
+          className={`px-3 py-1.5 rounded-full text-xs font-medium border flex items-center gap-2 transition ${
+            darkMode
+              ? 'bg-[#1E1F20] border-[#333537] hover:border-[#8AB4F8]/50 text-zinc-200'
+              : 'bg-zinc-100 border-zinc-200 hover:border-blue-400 text-zinc-800'
+          }`}
+        >
+          <LayoutGrid className="w-3.5 h-3.5 text-[#8AB4F8]" />
+          <span className="truncate max-w-[180px]">
+            {currentModelObj.id === 'auto' ? 'Auto' : currentModelObj.label.replace(/^(Chat|Image)\s*•\s*/, '')}
+          </span>
+          <ChevronDown className={`w-3.5 h-3.5 opacity-70 transition-transform ${topMenuOpen ? 'rotate-180' : ''}`} />
+        </button>
+
+        {activeGem.id !== 'default' && (
+          <span className="px-2.5 py-1 rounded-full text-[11px] bg-[#8AB4F8]/15 text-[#8AB4F8] border border-[#8AB4F8]/30">
+            {activeGem.name}
+          </span>
+        )}
+
+        {topMenuOpen && (
+          <div
+            className={`absolute left-4 sm:left-6 top-11 z-40 w-80 max-w-[calc(100vw-2rem)] rounded-2xl border p-3 shadow-2xl space-y-3 ${
+              darkMode ? 'bg-[#1E1F20] border-[#333537] text-zinc-200' : 'bg-white border-zinc-200 text-zinc-900'
+            }`}
+          >
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                Unified Model List (Auto / Manual)
+              </div>
+              <select
+                value={currentUnifiedModel}
+                onChange={(e) => {
+                  handleSelectUnifiedModel(e.target.value);
+                  setTopMenuOpen(false);
+                }}
+                className={`w-full px-3 py-2 rounded-xl text-xs font-medium border outline-none ${
+                  darkMode ? 'bg-[#131314] border-[#333537] text-zinc-100' : 'bg-zinc-50 border-zinc-300 text-zinc-900'
+                }`}
+              >
+                {UNIFIED_MODELS.map((m) => (
+                  <option key={m.id} value={m.id}>{m.label}</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="pt-2 border-t border-white/10 grid grid-cols-2 gap-2">
+              <button
+                onClick={() => { setTopMenuOpen(false); onSwitchToWhisk(); }}
+                className="px-3 py-2 rounded-xl text-xs font-medium bg-purple-500/15 text-purple-300 border border-purple-500/30 hover:bg-purple-500/25 flex items-center justify-center gap-1.5"
+              >
+                <Layers className="w-3.5 h-3.5" /> Whisk Studio
+              </button>
+              <button
+                onClick={() => { setTopMenuOpen(false); onSwitchToFlow(); }}
+                className="px-3 py-2 rounded-xl text-xs font-medium bg-teal-500/15 text-teal-300 border border-teal-500/30 hover:bg-teal-500/25 flex items-center justify-center gap-1.5"
+              >
+                <Film className="w-3.5 h-3.5" /> Flow Studio
+              </button>
+            </div>
+
+            {messages.length > 0 && (
+              <button
+                onClick={() => { setTopMenuOpen(false); handleExportChat(); }}
+                className="w-full px-3 py-2 rounded-xl text-xs border border-[#333537] text-zinc-300 hover:bg-white/5 flex items-center justify-center gap-1.5"
+              >
+                <FileText className="w-3.5 h-3.5" /> Export Conversation
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* CHAT FEED */}
+      <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4">
+        <div className="max-w-3xl mx-auto">
+          {messages.length === 0 ? (
+            <div className="pt-5 pb-8 space-y-7">
+              <div>
+                <h1 className="text-4xl sm:text-5xl font-semibold tracking-tight"><span className="gemini-gradient-text">Hello, {firstName}</span></h1>
+                <p className="text-base sm:text-lg text-zinc-400 mt-2">
+                  Pro Photography, 100% Person Identity Lock &amp; Video — all in one.
+                </p>
+              </div>
+              <div className={`grid gap-3 ${isDesktopView ? 'grid-cols-4' : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'}`}>
+                {STARTER_PROMPTS.map((item) => (
+                  <button key={item.title} onClick={() => handleSend(item.prompt, item.imageMode)} className={`text-left p-4 rounded-2xl border transition flex flex-col justify-between gap-4 ${darkMode ? 'bg-[#1E1F20] border-[#333537] hover:bg-[#282A2C]' : 'bg-zinc-50 border-zinc-200 hover:bg-zinc-100'}`}>
+                    <span className="text-xs font-medium leading-relaxed">{item.prompt}</span>
+                    <span className="inline-flex items-center gap-1 text-[11px] text-[#8AB4F8]">
+                      {item.imageMode ? <><Wand2 className="w-3.5 h-3.5" /> Create Real Photo</> : <><Sparkles className="w-3.5 h-3.5" /> Try prompt</>}
+                    </span>
+                  </button>
+                ))}
+                <button onClick={onSwitchToFlow} className={`text-left p-4 rounded-2xl border transition flex flex-col justify-between gap-4 ${darkMode ? 'bg-[#1E1F20] border-teal-500/30 hover:bg-teal-500/10' : 'bg-teal-50 border-teal-200 hover:bg-teal-100'}`}>
+                  <span className="text-xs font-medium leading-relaxed">Direct AI cinema &amp; animate your images in Flow Video Studio.</span>
+                  <span className="inline-flex items-center gap-1 text-[11px] text-teal-400 font-semibold"><Film className="w-3.5 h-3.5" /> Launch Flow</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-6">
+              <input ref={editFileRef} type="file" accept="image/png,image/jpeg,image/webp" multiple className="hidden" onChange={(e) => handleAttach(e, 'edit')} />
+              {messages.map((msg, idx) => {
+                const isEditing = editingMsgId === msg.id;
+                return (
+                  <div key={msg.id} className={`flex gap-3 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                    {msg.role === 'model' && (
+                      <div className="w-8 h-8 rounded-full bg-[#1E1F20] border border-[#333537] flex items-center justify-center shrink-0 mt-1"><TriFlowLogo className="w-6 h-6" /></div>
+                    )}
+                    <div className={`${isEditing ? 'w-full' : 'max-w-[88%]'} space-y-2 ${msg.role === 'user' && !isEditing ? 'items-end flex flex-col' : ''}`}>
+                      {isEditing ? (
+                        <div className={`w-full rounded-3xl border p-4 space-y-3 shadow-lg ${darkMode ? 'bg-[#1E1F20] border-[#8AB4F8]' : 'bg-zinc-100 border-blue-500'}`}>
+                          {editDraftImages.length > 0 && (
+                            <div className="flex flex-wrap gap-2">
+                              {editDraftImages.map((img, i) => (
+                                <div key={i} className="relative">
+                                  <img src={img.previewUrl} alt="Edit attachment" className="w-16 h-16 rounded-xl object-cover border border-white/15" />
+                                  <button onClick={() => setEditDraftImages((p) => p.filter((_, index) => index !== i))} className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-black text-white flex items-center justify-center"><X className="w-3 h-3" /></button>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                          <textarea
+                            ref={editTextareaRef}
+                            rows={2}
+                            autoFocus
+                            value={editDraftText}
+                            onChange={(e) => setEditDraftText(e.target.value)}
+                            className="w-full bg-transparent text-sm leading-relaxed outline-none resize-none overflow-y-auto max-h-[260px]"
+                          />
+                          <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/10">
+                            <button onClick={() => editFileRef.current?.click()} className="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs flex items-center gap-1"><ImagePlus className="w-3.5 h-3.5" /> Image</button>
+                            <div className="flex items-center gap-2">
+                              <button onClick={() => setEditingMsgId(null)} className="px-3.5 py-1.5 rounded-full text-xs text-zinc-400 hover:text-white">Cancel</button>
+                              <button onClick={() => submitEditedMessage(idx)} className="px-4 py-1.5 rounded-full bg-[#8AB4F8] text-zinc-950 text-xs font-semibold">Update</button>
+                            </div>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <div className={`rounded-3xl px-4 py-3 text-sm leading-relaxed space-y-3 ${msg.role === 'user' ? (darkMode ? 'bg-[#282A2C] text-white' : 'bg-blue-600 text-white') : msg.isError ? 'bg-red-500/10 border border-red-500/30 text-red-300' : ''}`}>
+                            {msg.images && msg.images.length > 0 && (
+                              <div className={`grid gap-2 ${msg.images.length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                                {msg.images.map((img, i) => (
+                                  <div key={i} className="rounded-2xl overflow-hidden border border-white/10 bg-black/30 max-w-md relative group">
+                                    <button
+                                      onClick={() => onOpenLightbox({ image: img, title: msg.text, seed: msg.seedUsed, tier: msg.resolutionTier || resolutionTier })}
+                                      className="block w-full relative"
+                                    >
+                                      <img src={img.previewUrl} alt="Generated" className="w-full max-h-96 object-contain" />
+                                      <span className="absolute top-2 right-2 p-1.5 rounded-full bg-black/60 text-white opacity-80 group-hover:opacity-100"><ZoomIn className="w-3.5 h-3.5" /></span>
+                                    </button>
+                                    {msg.role === 'model' && (
+                                      <div className="p-2 flex flex-wrap items-center gap-1.5 bg-black/45">
+                                        <button onClick={() => downloadImage(img, `triflow-${msg.resolutionTier || resolutionTier}-${i}.png`, msg.resolutionTier || resolutionTier)} className="px-2.5 py-1 rounded-full bg-white/15 hover:bg-white/25 text-[11px] flex items-center gap-1 text-white">
+                                          <Download className="w-3 h-3" /> Save
+                                        </button>
+                                        <button
+                                          onClick={() => { setLockedPerson(img); setIsImageGenMode(true); setToolsOpen(true); }}
+                                          className="px-2.5 py-1 rounded-full bg-amber-500/20 hover:bg-amber-500/35 text-[11px] flex items-center gap-1 text-amber-200"
+                                        >
+                                          <Lock className="w-3 h-3" /> Lock Face
+                                        </button>
+                                        <button onClick={() => onOpenWhiskWithImage(img)} className="px-2.5 py-1 rounded-full bg-purple-500/20 hover:bg-purple-500/35 text-[11px] flex items-center gap-1 text-purple-200">
+                                          <Layers className="w-3 h-3" /> Whisk
+                                        </button>
+                                        <button onClick={() => onOpenFlowWithImage(img)} className="px-2.5 py-1 rounded-full bg-teal-500/20 hover:bg-teal-500/35 text-[11px] flex items-center gap-1 text-teal-200">
+                                          <Film className="w-3 h-3" /> Flow
+                                        </button>
+                                        {msg.seedUsed !== undefined && (
+                                          <button onClick={() => { onChangeSeedInput(String(msg.seedUsed)); onChangeLockSeed(true); setToolsOpen(true); }} className="px-2 py-1 rounded-full bg-blue-500/20 text-[10px] text-blue-200 flex items-center gap-1">
+                                            <Lock className="w-2.5 h-2.5" /> {msg.seedUsed}
+                                          </button>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                            {msg.text && (
+                              msg.role === 'model' && !msg.isError ? <FormattedMessage text={msg.text} /> : <div className="whitespace-pre-wrap break-words">{msg.text}</div>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5 px-1 text-zinc-500">
+                            {msg.role === 'user' ? (
+                              <>
+                                <button onClick={() => startEditingMessage(msg)} className="p-1.5 rounded-full hover:bg-white/10 hover:text-white transition text-xs flex items-center gap-1"><Pencil className="w-3.5 h-3.5" /> Edit</button>
+                                <button onClick={() => handleCopy(msg.id, msg.text)} className="p-1.5 rounded-full hover:bg-white/10 hover:text-white transition">{copiedId === msg.id ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}</button>
+                              </>
+                            ) : (
+                              <>
+                                <button onClick={() => handleCopy(msg.id, msg.text)} className="p-1.5 rounded-full hover:bg-white/10 hover:text-white transition">{copiedId === msg.id ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}</button>
+                                <button onClick={() => handleRegenerateResponse(idx)} disabled={isSending} className="p-1.5 rounded-full hover:bg-white/10 hover:text-white transition disabled:opacity-40"><RotateCcw className="w-3.5 h-3.5" /></button>
+                                <button onClick={() => handleSpeak(msg.text)} className="p-1.5 rounded-full hover:bg-white/10 hover:text-white transition"><Volume2 className="w-3.5 h-3.5" /></button>
+                                {msg.modelUsed && <span className="text-[10px] text-zinc-500 truncate max-w-[180px]">{msg.modelUsed}</span>}
+                              </>
+                            )}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+              <div ref={bottomRef} />
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* CLEAN GEMINI COMPOSER WITH HIDDEN PRO CAMERA & 100% PERSON LOCK DRAWER */}
+      <div className="px-4 sm:px-6 safe-bottom pt-2">
+        <div className="max-w-3xl mx-auto">
+          <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" multiple className="hidden" onChange={(e) => handleAttach(e, 'main')} />
+          <input ref={lockedPersonRef} type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(e) => handleAttach(e, 'lockPerson')} />
+          <input ref={poseDressRefInput} type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(e) => handleAttach(e, 'poseDress')} />
+
+          <div className={`rounded-3xl border p-3 transition ${darkMode ? 'bg-[#1E1F20] border-[#333537] focus-within:border-[#8AB4F8]/60' : 'bg-zinc-100 border-zinc-300 focus-within:border-blue-500'}`}>
+            {/* ACTIVE PREVIEW CHIPS (when person lock or attachments exist) */}
+            {(lockedPerson || poseDressRef || attachments.length > 0) && (
+              <div className="flex flex-wrap items-center gap-2 mb-2 px-1">
+                {lockedPerson && (
+                  <div className="relative flex items-center gap-1.5 px-2 py-1 rounded-2xl bg-amber-500/15 border border-amber-500/40">
+                    <img onClick={() => onOpenLightbox({ image: lockedPerson, title: 'Locked Main Person' })} src={lockedPerson.previewUrl} alt="Locked" className="w-9 h-9 rounded-xl object-cover cursor-pointer" />
+                    <span className="text-[10px] text-amber-200 font-semibold flex items-center gap-1"><Lock className="w-3 h-3" /> Person</span>
+                    <button onClick={() => setLockedPerson(null)} className="w-4 h-4 rounded-full bg-black text-white flex items-center justify-center"><X className="w-2.5 h-2.5" /></button>
+                  </div>
+                )}
+                {poseDressRef && (
+                  <div className="relative flex items-center gap-1.5 px-2 py-1 rounded-2xl bg-purple-500/15 border border-purple-500/40">
+                    <img onClick={() => onOpenLightbox({ image: poseDressRef, title: 'Target Dress / Pose Ref' })} src={poseDressRef.previewUrl} alt="Pose/Dress" className="w-9 h-9 rounded-xl object-cover cursor-pointer" />
+                    <span className="text-[10px] text-purple-200 font-semibold flex items-center gap-1"><Shirt className="w-3 h-3" /> Pose/Dress</span>
+                    <button onClick={() => setPoseDressRef(null)} className="w-4 h-4 rounded-full bg-black text-white flex items-center justify-center"><X className="w-2.5 h-2.5" /></button>
+                  </div>
+                )}
+                {attachments.map((att, idx) => (
+                  <div key={idx} className="relative">
+                    <img onClick={() => onOpenLightbox({ image: att, title: 'Attachment' })} src={att.previewUrl} alt="Upload" className="w-11 h-11 rounded-xl object-cover border border-white/15 cursor-pointer" />
+                    <button onClick={() => setAttachments((prev) => prev.filter((_, i) => i !== idx))} className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-black text-white flex items-center justify-center"><X className="w-2.5 h-2.5" /></button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* HIDDEN DRAWER: 100% PERSON LOCK + FULL PRO CAMERA CONTROLS */}
+            {toolsOpen && (
+              <div className="pb-3 mb-2.5 border-b border-white/10 space-y-2.5 max-h-[45vh] overflow-y-auto pr-1">
+                {/* 1. Quick Mode & Tools */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    onClick={() => setIsImageGenMode((v) => !v)}
+                    className={`px-3 py-1 rounded-full text-[11px] font-medium flex items-center gap-1.5 border ${isImageGenMode ? 'bg-[#8AB4F8]/20 text-[#8AB4F8] border-[#8AB4F8]/50' : 'bg-[#131314] border-[#333537] text-zinc-300'}`}
+                  >
+                    <Wand2 className="w-3 h-3" /> {isImageGenMode ? 'Photo Mode: ON' : 'Photo Mode'}
+                  </button>
+                  <button
+                    onClick={handleEnhanceInput}
+                    disabled={enhancing || !input.trim()}
+                    className="px-3 py-1 rounded-full text-[11px] bg-[#131314] border border-purple-500/35 text-purple-300 flex items-center gap-1 disabled:opacity-40"
+                  >
+                    <Sparkles className={`w-3 h-3 ${enhancing ? 'animate-spin' : ''}`} /> Enhance
+                  </button>
+                  <button
+                    onClick={() => setVoiceLang((l) => (l === 'bn-BD' ? 'en-US' : 'bn-BD'))}
+                    className="px-2.5 py-1 rounded-full text-[11px] bg-[#131314] border border-[#333537] text-zinc-300"
+                  >
+                    Mic: {voiceLang === 'bn-BD' ? 'BN' : 'EN'}
+                  </button>
+                  <button
+                    onClick={() => setVariations((v) => (v === 1 ? 2 : 1))}
+                    className="px-2.5 py-1 rounded-full text-[11px] bg-[#131314] border border-[#333537] text-emerald-300"
+                  >
+                    {variations}x Pic
+                  </button>
+                </div>
+
+                {/* 2. 100% Person Lock & Pose/Dress Transfer System */}
+                <div className="rounded-2xl bg-[#131314] border border-amber-500/30 p-2.5 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-amber-300 flex items-center gap-1">
+                      <Lock className="w-3 h-3" /> 100% Person Identity Lock
+                    </span>
+                    <select
+                      value={identityLockMode}
+                      onChange={(e) => setIdentityLockMode(e.target.value as IdentityLockMode)}
+                      className="px-2 py-1 rounded-lg text-[10px] bg-[#1E1F20] border border-[#333537] text-amber-200 outline-none"
+                    >
+                      {IDENTITY_LOCK_MODES.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+                    </select>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      onClick={() => lockedPersonRef.current?.click()}
+                      className="px-2.5 py-2 rounded-xl border border-dashed border-amber-500/40 bg-amber-500/5 hover:bg-amber-500/10 text-[11px] text-amber-200 flex items-center justify-center gap-1.5"
+                    >
+                      <UserCheck className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">{lockedPerson ? 'Change Main Person' : '1. Main Person (Lock)'}</span>
+                    </button>
+                    <button
+                      onClick={() => poseDressRefInput.current?.click()}
+                      className="px-2.5 py-2 rounded-xl border border-dashed border-purple-500/40 bg-purple-500/5 hover:bg-purple-500/10 text-[11px] text-purple-200 flex items-center justify-center gap-1.5"
+                    >
+                      <Shirt className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">{poseDressRef ? 'Change Dress/Pose Ref' : '2. Copy Dress/Pose (Opt)'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* 3. Full Pro Camera Studio Controls */}
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                  <select value={realismMode} onChange={(e) => onChangeRealismMode(e.target.value as RealismStyle)} className="px-2.5 py-1.5 rounded-xl text-[11px] bg-[#131314] border border-blue-500/40 text-blue-200 outline-none">
+                    {REALISM_MODES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
+                  </select>
+                  <select value={cameraBody} onChange={(e) => setCameraBody(e.target.value)} className="px-2.5 py-1.5 rounded-xl text-[11px] bg-[#131314] border border-[#333537] outline-none">
+                    {CAMERA_BODIES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+                  </select>
+                  <select value={cameraPreset} onChange={(e) => onChangeCameraPreset(e.target.value)} className="px-2.5 py-1.5 rounded-xl text-[11px] bg-[#131314] border border-[#333537] outline-none">
+                    {CAMERA_PRESETS.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+                  </select>
+                  <select value={lightingPreset} onChange={(e) => setLightingPreset(e.target.value)} className="px-2.5 py-1.5 rounded-xl text-[11px] bg-[#131314] border border-[#333537] outline-none">
+                    {LIGHTING_PRESETS.map((l) => <option key={l.value} value={l.value}>{l.label}</option>)}
+                  </select>
+                  <select value={shotFraming} onChange={(e) => setShotFraming(e.target.value)} className="px-2.5 py-1.5 rounded-xl text-[11px] bg-[#131314] border border-[#333537] outline-none">
+                    {SHOT_FRAMINGS.map((f) => <option key={f.value} value={f.value}>{f.label}</option>)}
+                  </select>
+                  <select value={colorGrade} onChange={(e) => setColorGrade(e.target.value)} className="px-2.5 py-1.5 rounded-xl text-[11px] bg-[#131314] border border-[#333537] outline-none">
+                    {COLOR_GRADES.map((g) => <option key={g.value} value={g.value}>{g.label}</option>)}
+                  </select>
+                  <select value={resolutionTier} onChange={(e) => onChangeResolution(e.target.value as ResolutionTier)} className="px-2.5 py-1.5 rounded-xl text-[11px] bg-[#131314] border border-purple-500/40 text-purple-200 font-semibold outline-none">
+                    {RESOLUTION_TIERS.map((t) => <option key={t} value={t}>Quality: {t}</option>)}
+                  </select>
+                  <select value={aspectRatio} onChange={(e) => onChangeAspectRatio(e.target.value as AspectRatio)} className="px-2.5 py-1.5 rounded-xl text-[11px] bg-[#131314] border border-[#333537] outline-none">
+                    {ASPECT_RATIOS.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
+                  </select>
+                  <select value={guidanceScale} onChange={(e) => setGuidanceScale(Number(e.target.value))} className="px-2.5 py-1.5 rounded-xl text-[11px] bg-[#131314] border border-[#333537] outline-none">
+                    {GUIDANCE_LEVELS.map((g) => <option key={g.value} value={g.value}>Prompt: {g.label}</option>)}
+                  </select>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex items-center gap-1 bg-[#131314] border border-[#333537] rounded-xl px-2.5 py-1">
+                    <span className="text-[10px] text-zinc-400">Seed</span>
+                    <input type="number" value={seedInput} onChange={(e) => onChangeSeedInput(e.target.value)} placeholder="Auto" className="w-16 bg-transparent text-[11px] outline-none" />
+                    <button onClick={() => onChangeSeedInput(String(Math.floor(Math.random() * 99999999)))} className="text-zinc-400 hover:text-white"><Dices className="w-3 h-3" /></button>
+                    <button onClick={() => onChangeLockSeed(!lockSeed)} className={lockSeed ? 'text-[#8AB4F8]' : 'text-zinc-500'}>{lockSeed ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}</button>
+                  </div>
+                  <input
+                    type="text"
+                    value={negativePrompt}
+                    onChange={(e) => setNegativePrompt(e.target.value)}
+                    placeholder="Negative (avoid: blur, plastic skin, extra fingers...)"
+                    className="flex-1 min-w-[180px] px-3 py-1 rounded-xl text-[11px] bg-[#131314] border border-[#333537] outline-none placeholder:text-zinc-600"
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* GEMINI-STYLE AUTO-GROWING TEXTAREA BOARD */}
+            <textarea
+              ref={mainTextareaRef}
+              rows={1}
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSend(); } }}
+              placeholder={
+                lockedPerson
+                  ? 'Describe new pose, dress, body language or scene for your locked person...'
+                  : isImageGenMode
+                  ? 'Describe the real photo you want...'
+                  : 'Ask TriFlow AI...'
+              }
+              className="w-full bg-transparent px-2 py-1.5 text-sm leading-relaxed outline-none resize-none overflow-y-auto placeholder:text-zinc-500 max-h-[220px]"
+            />
+
+            {/* MINIMAL CLEAN ACTION BAR */}
+            <div className="flex items-center justify-between gap-2 pt-2">
+              <div className="flex items-center gap-1">
+                <button onClick={() => fileRef.current?.click()} className="p-2 rounded-full hover:bg-white/10 text-zinc-400 hover:text-white" title="Attach image">
+                  <ImagePlus className="w-4 h-4" />
+                </button>
+                <button onClick={handleVoiceInput} className={`p-2 rounded-full transition ${listening ? 'bg-red-500/20 text-red-400 animate-pulse' : 'hover:bg-white/10 text-zinc-400 hover:text-white'}`} title="Voice input">
+                  <Mic className="w-4 h-4" />
+                </button>
+                <button
+                  onClick={() => setToolsOpen((s) => !s)}
+                  className={`p-2 rounded-full transition relative ${toolsOpen || isImageGenMode || lockedPerson ? 'bg-[#8AB4F8]/20 text-[#8AB4F8]' : 'hover:bg-white/10 text-zinc-400 hover:text-white'}`}
+                  title="Pro Camera, Person Lock & AI Tools"
+                >
+                  <SlidersHorizontal className="w-4 h-4" />
+                  {(isImageGenMode || lockedPerson) && <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-amber-400" />}
+                </button>
+                {(isImageGenMode || lockedPerson) && (
+                  <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#8AB4F8]/15 text-[#8AB4F8] font-medium">
+                    {lockedPerson ? (poseDressRef ? 'Face Lock + Pose' : 'Person Locked') : 'Photo Mode'}
+                  </span>
+                )}
+              </div>
+
+              {isSending ? (
+                <button onClick={handleStop} title="Stop" className="p-2.5 rounded-full bg-red-500/20 text-red-300 border border-red-500/40"><Square className="w-4 h-4 fill-current" /></button>
+              ) : (
+                <button onClick={() => handleSend()} disabled={!input.trim() && !lockedPerson && !poseDressRef && attachments.length === 0} className="p-2.5 rounded-full bg-[#8AB4F8] text-zinc-950 hover:opacity-90 disabled:opacity-35"><Send className="w-4 h-4" /></button>
+              )}
+            </div>
+          </div>
+
+          <p className="text-[11px] text-center text-zinc-500 mt-2">
+            TriFlow AI (Gemini + Whisk + Flow) • Created by <span className="font-semibold text-[#8AB4F8]">NAHIM</span>
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}
