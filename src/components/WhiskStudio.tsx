@@ -2,17 +2,17 @@ import React, { useRef, useState } from 'react';
 import {
   Plus, Upload, Type, Dices, X, Sparkles, Download, Wand2, RefreshCw,
   User as UserIcon, Mountain, Palette, Loader2, Lock, Unlock, Trash2,
-  ZoomIn, Film, SlidersHorizontal,
+  ZoomIn, Film, SlidersHorizontal, Globe,
 } from 'lucide-react';
 import {
   AspectRatio, IdentityLockMode, ImageAttachment, ProCameraOptions,
   RealismStyle, ResolutionTier, WhiskCardItem, WhiskCategory, WhiskGeneration,
 } from '../types';
 import {
-  ASPECT_RATIOS, CAMERA_BODIES, CAMERA_PRESETS, COLOR_GRADES,
+  ASPECT_RATIOS, BODY_BUILDS, CAMERA_BODIES, CAMERA_PRESETS, COLOR_GRADES,
   describeReferenceImage, enhancePromptWithGemini, generateWhiskComposition,
   GUIDANCE_LEVELS, IDENTITY_LOCK_MODES, IMAGE_MODELS, LIGHTING_PRESETS,
-  REALISM_MODES, RESOLUTION_TIERS, SHOT_FRAMINGS,
+  REALISM_MODES, RESOLUTION_TIERS, SHOT_FRAMINGS, SKIN_TONES,
 } from '../services/gemini';
 import { downloadImage, fileToOptimizedAttachment } from '../utils/image';
 import { LightboxItem } from './ImageLightbox';
@@ -86,13 +86,16 @@ export function WhiskStudio({
   const [negativePrompt, setNegativePrompt] = useState('');
   const [variations, setVariations] = useState<1 | 2 | 4>(1);
   const [strictLockAll, setStrictLockAll] = useState(true);
-  const [identityLockMode, setIdentityLockMode] = useState<IdentityLockMode>('face-only');
+  const [identityLockMode, setIdentityLockMode] = useState<IdentityLockMode>('body-and-face');
+  const [autoTranslateBangla, setAutoTranslateBangla] = useState(true);
   const [proOpen, setProOpen] = useState(false);
 
   const [cameraBody, setCameraBody] = useState('auto');
   const [lightingPreset, setLightingPreset] = useState('auto');
   const [shotFraming, setShotFraming] = useState('auto');
   const [colorGrade, setColorGrade] = useState('auto');
+  const [bodyBuild, setBodyBuild] = useState('original');
+  const [skinTone, setSkinTone] = useState('original');
   const [guidanceScale, setGuidanceScale] = useState<number>(5.0);
 
   const [enhancing, setEnhancing] = useState(false);
@@ -121,7 +124,7 @@ export function WhiskStudio({
     if (!file) return;
     e.target.value = '';
     try {
-      const attachment = await fileToOptimizedAttachment(file, 512);
+      const attachment = await fileToOptimizedAttachment(file, 504);
       setCards((prev) => [...prev, { id: crypto.randomUUID(), category: uploadTargetCategory.current, text: '', image: attachment, locked: true }]);
       setActiveAddingCategory(null);
     } catch (err: unknown) {
@@ -173,9 +176,12 @@ export function WhiskStudio({
     lightingPreset,
     shotFraming,
     colorGrade,
+    bodyBuild,
+    skinTone,
     guidanceScale,
     negativePrompt: negativePrompt.trim() || undefined,
-    identityLockMode: strictLockAll ? identityLockMode : 'loose',
+    identityLockMode: strictLockAll ? identityLockMode : 'off',
+    autoTranslateBangla,
   };
 
   const handleGenerateWhisk = async () => {
@@ -193,7 +199,7 @@ export function WhiskStudio({
             apiKey, model: imageModel, subjects, scenes, styles, extraPrompt, negativePrompt,
             aspectRatio, resolutionTier, realismMode, cameraPreset, proCamera,
             seed: baseSeed !== undefined ? baseSeed + idx : undefined,
-            strictLockAll,
+            strictLockAll: strictLockAll && identityLockMode !== 'off',
           })
         )
       );
@@ -344,8 +350,17 @@ export function WhiskStudio({
           <h1 className="text-2xl sm:text-3xl font-semibold">Remix <span className="gemini-gradient-text">Subject, Scene &amp; Style</span></h1>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button onClick={() => setStrictLockAll((v) => !v)} className={`px-3.5 py-2 rounded-full border text-xs font-medium flex items-center gap-1.5 transition ${strictLockAll ? 'bg-amber-500/20 border-amber-500/40 text-amber-300' : 'border-[#333537] text-zinc-400'}`}>
-            {strictLockAll ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />} {strictLockAll ? 'Person Lock: ON' : 'Lock: OFF'}
+          <button
+            onClick={() => {
+              const next = !strictLockAll;
+              setStrictLockAll(next);
+              if (!next) setIdentityLockMode('off');
+              else if (identityLockMode === 'off') setIdentityLockMode('body-and-face');
+            }}
+            className={`px-3.5 py-2 rounded-full border text-xs font-medium flex items-center gap-1.5 transition ${strictLockAll && identityLockMode !== 'off' ? 'bg-amber-500/20 border-amber-500/40 text-amber-300' : 'border-[#333537] text-zinc-400'}`}
+          >
+            {strictLockAll && identityLockMode !== 'off' ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
+            {strictLockAll && identityLockMode !== 'off' ? 'Person Lock: ON' : 'Person Lock: OFF'}
           </button>
           <button onClick={() => { handleRandomPreset('subject'); handleRandomPreset('scene'); handleRandomPreset('style'); }} className="px-4 py-2 rounded-full border border-[#333537] hover:bg-white/5 text-xs font-medium flex items-center gap-2">
             <Dices className="w-4 h-4 text-[#8AB4F8]" /> Surprise Me
@@ -366,10 +381,9 @@ export function WhiskStudio({
         ))}
       </div>
 
-      {/* CLEAN WHISK COMPOSER WITH HIDDEN PRO CAMERA ICON */}
       <div className={`rounded-3xl border p-4 space-y-3 ${darkMode ? 'bg-[#1E1F20] border-[#333537]' : 'bg-white border-zinc-200 shadow-sm'}`}>
         <div className="flex items-center gap-2">
-          <input type="text" value={extraPrompt} onChange={(e) => setExtraPrompt(e.target.value)} placeholder="Extra details (new dress, body language, pose, lighting)..." className="flex-1 bg-transparent px-3 py-2 text-sm outline-none placeholder:text-zinc-500" />
+          <input type="text" value={extraPrompt} onChange={(e) => setExtraPrompt(e.target.value)} placeholder="Extra details (new dress, accessories, pose, body language, scene)..." className="flex-1 bg-transparent px-3 py-2 text-sm outline-none placeholder:text-zinc-500" />
           <button onClick={handleEnhanceExtra} disabled={enhancing || !extraPrompt.trim()} className="px-3 py-1.5 rounded-full bg-purple-500/15 text-purple-300 text-xs flex items-center gap-1 disabled:opacity-40">
             <Sparkles className={`w-3.5 h-3.5 ${enhancing ? 'animate-spin' : ''}`} /> Enhance
           </button>
@@ -384,6 +398,31 @@ export function WhiskStudio({
               <select value={identityLockMode} onChange={(e) => setIdentityLockMode(e.target.value as IdentityLockMode)} className="px-3 py-1.5 rounded-xl text-xs bg-[#131314] border border-amber-500/40 text-amber-200 outline-none">
                 {IDENTITY_LOCK_MODES.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
               </select>
+              <select
+                value={bodyBuild}
+                onChange={(e) => {
+                  setBodyBuild(e.target.value);
+                  if (e.target.value !== 'original') setIdentityLockMode('face-custom-body');
+                }}
+                className="px-3 py-1.5 rounded-xl text-xs bg-[#131314] border border-[#333537] outline-none"
+              >
+                {BODY_BUILDS.map((b) => <option key={b.value} value={b.value}>{b.label}</option>)}
+              </select>
+              <select
+                value={skinTone}
+                onChange={(e) => {
+                  setSkinTone(e.target.value);
+                  if (e.target.value !== 'original' && identityLockMode === 'body-and-face') {
+                    setIdentityLockMode('face-custom-body');
+                  }
+                }}
+                className="px-3 py-1.5 rounded-xl text-xs bg-[#131314] border border-[#333537] outline-none"
+              >
+                {SKIN_TONES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+              </select>
+              <select value={shotFraming} onChange={(e) => setShotFraming(e.target.value)} className="px-3 py-1.5 rounded-xl text-xs bg-[#131314] border border-emerald-500/40 text-emerald-200 outline-none">
+                {SHOT_FRAMINGS.map((f) => <option key={f.value} value={f.value}>{f.label}</option>)}
+              </select>
               <select value={realismMode} onChange={(e) => onChangeRealismMode(e.target.value as RealismStyle)} className="px-3 py-1.5 rounded-xl text-xs bg-[#131314] border border-blue-500/40 text-blue-200 outline-none">
                 {REALISM_MODES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
               </select>
@@ -395,9 +434,6 @@ export function WhiskStudio({
               </select>
               <select value={lightingPreset} onChange={(e) => setLightingPreset(e.target.value)} className="px-3 py-1.5 rounded-xl text-xs bg-[#131314] border border-[#333537] outline-none">
                 {LIGHTING_PRESETS.map((l) => <option key={l.value} value={l.value}>{l.label}</option>)}
-              </select>
-              <select value={shotFraming} onChange={(e) => setShotFraming(e.target.value)} className="px-3 py-1.5 rounded-xl text-xs bg-[#131314] border border-[#333537] outline-none">
-                {SHOT_FRAMINGS.map((f) => <option key={f.value} value={f.value}>{f.label}</option>)}
               </select>
               <select value={colorGrade} onChange={(e) => setColorGrade(e.target.value)} className="px-3 py-1.5 rounded-xl text-xs bg-[#131314] border border-[#333537] outline-none">
                 {COLOR_GRADES.map((g) => <option key={g.value} value={g.value}>{g.label}</option>)}
@@ -416,6 +452,13 @@ export function WhiskStudio({
                 <option value={2}>2 Variations</option>
                 <option value={4}>4 Variations</option>
               </select>
+              <button
+                type="button"
+                onClick={() => setAutoTranslateBangla((v) => !v)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-medium border flex items-center justify-center gap-1.5 ${autoTranslateBangla ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40' : 'bg-[#131314] border-[#333537] text-zinc-400'}`}
+              >
+                <Globe className="w-3.5 h-3.5" /> BN→EN: {autoTranslateBangla ? 'ON' : 'OFF'}
+              </button>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -435,7 +478,7 @@ export function WhiskStudio({
             onClick={() => setProOpen((o) => !o)}
             className={`px-3.5 py-2 rounded-full text-xs font-medium border flex items-center gap-1.5 transition ${proOpen ? 'bg-[#8AB4F8]/20 text-[#8AB4F8] border-[#8AB4F8]/50' : 'border-[#333537] text-zinc-300 hover:bg-white/5'}`}
           >
-            <SlidersHorizontal className="w-3.5 h-3.5" /> {proOpen ? 'Hide Pro Camera' : 'Pro Camera & Settings'}
+            <SlidersHorizontal className="w-3.5 h-3.5" /> {proOpen ? 'Hide Pro Camera' : 'Pro Camera & Lock'}
           </button>
 
           <button onClick={handleGenerateWhisk} disabled={loading} className="px-6 py-2.5 rounded-full gemini-sparkle-bg text-white text-sm font-semibold flex items-center gap-2 hover:opacity-95 transition disabled:opacity-50 shadow-lg">
