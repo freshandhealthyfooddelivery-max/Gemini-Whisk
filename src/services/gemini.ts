@@ -8,54 +8,76 @@ import {
   ImageAttachment,
   RealismStyle,
   ResolutionTier,
-  UsageUpdate,
   WhiskCardItem,
 } from '../types';
 
 export const CHAT_MODELS = [
-  { id: 'auto', label: '✨ Auto (Gemini → Groq → Cloudflare)' },
-  // --- Google Gemini ---
+  { id: 'auto', label: '✨ Auto (Smart Router)' },
   { id: 'gemini-4-hydrogen', label: 'Google • Gemini 4 Hydrogen (Fast & Smart)' },
   { id: 'gemini-3.8-flash', label: 'Google • Gemini 3.8 Flash (Coding & Logic)' },
   { id: 'gemini-3.5-flash-lite', label: 'Google • Gemini 3.5 Flash-Lite' },
-  // --- Groq LPU (Active 2026 Models) ---
-  { id: 'groq:openai/gpt-oss-120b', label: 'Groq • GPT-OSS 120B (500 tok/s • 1K/day)' },
+  { id: 'groq:openai/gpt-oss-120b', label: 'Groq • GPT-OSS 120B (500 tok/s)' },
   { id: 'groq:qwen/qwen3.8-27b', label: 'Groq • Qwen 3.8 27B (Vision + Reasoning)' },
-  { id: 'groq:openai/gpt-oss-20b', label: 'Groq • GPT-OSS 20B (1,000 tok/s • Fast)' },
+  { id: 'groq:openai/gpt-oss-20b', label: 'Groq • GPT-OSS 20B (Ultra Fast)' },
   { id: 'groq:openai/gpt-oss-safeguard-20b', label: 'Groq • GPT-OSS Safeguard 20B' },
-  // --- Cloudflare Workers AI ---
   { id: '@cf/google/gemma-4-26b-a4b-it', label: 'Cloudflare • Gemma 4 26B' },
 ] as const;
 
 export const IMAGE_MODELS = [
-  { id: 'auto', label: '✨ Auto (Smart Fallback • Best Free Quality)' },
-
-  // --- Cloudflare Workers AI (Low → Ultra with Neuron Cost) ---
-  { id: '@cf/black-forest-labs/flux-1-schnell', label: 'CF • Low: FLUX.1 Schnell (~58 N | ~170/day)' },
-  { id: '@cf/bytedance/stable-diffusion-xl-lightning', label: 'CF • Low: SDXL Lightning (~80 N)' },
-  { id: '@cf/black-forest-labs/flux-2-klein-4b', label: 'CF • Med: FLUX.2 Klein 4B (~150 N + Ref)' },
-  { id: '@cf/leonardo/phoenix-1.0', label: 'CF • Med: Leonardo Phoenix 1.0 (~250 N)' },
-  { id: '@cf/black-forest-labs/flux-2-klein-9b', label: 'CF • High: FLUX.2 Klein 9B (~450 N + Ref)' },
-  { id: '@cf/leonardo/lucid-origin', label: 'CF • High: Leonardo Lucid Origin (~5,820 N)' },
-  { id: '@cf/black-forest-labs/flux-2-dev', label: 'CF • Ultra: FLUX.2 Dev Pro (~3,000 N + Ref)' },
-
-  // --- Pollinations.ai (Low → Ultra with Pollen Cost) ---
-  { id: 'pollinations:flux', label: 'Pollinations • Fast: FLUX (~0.002 Pollen)' },
-  { id: 'pollinations:zimage', label: 'Pollinations • Med: Z-Image (~0.004 Pollen)' },
-  { id: 'pollinations:seedream', label: 'Pollinations • High: Seedream (~0.03 Pollen)' },
-  { id: 'pollinations:gptimage', label: 'Pollinations • High: GPT Image (~0.04 Pollen)' },
-  { id: 'pollinations:nanobanana', label: 'Pollinations • Ultra: Nano Banana (~0.04 Pollen)' },
-
-  // --- Google Native (Billing Tier) ---
-  { id: 'gemini-nano-banana-2.1', label: 'Google • Ultra: Nano Banana 2.1 (Billing)' },
-  { id: 'gemini-3-pro-image', label: 'Google • Ultra: Nano Banana Pro (Billing)' },
-  { id: 'imagen-4.0-generate-001', label: 'Google • Ultra: Imagen 4 (Billing)' },
+  { id: 'auto', label: '✨ Auto (Smart Fallback • Best Quality)' },
+  { id: '@cf/black-forest-labs/flux-1-schnell', label: 'CF • Low: FLUX.1 Schnell (Fast)' },
+  { id: '@cf/bytedance/stable-diffusion-xl-lightning', label: 'CF • Low: SDXL Lightning (Draft)' },
+  { id: '@cf/black-forest-labs/flux-2-klein-4b', label: 'CF • Med: FLUX.2 Klein 4B (+Ref)' },
+  { id: '@cf/leonardo/phoenix-1.0', label: 'CF • Med: Leonardo Phoenix 1.0' },
+  { id: '@cf/black-forest-labs/flux-2-klein-9b', label: 'CF • High: FLUX.2 Klein 9B (+Ref)' },
+  { id: '@cf/leonardo/lucid-origin', label: 'CF • High: Leonardo Lucid Origin' },
+  { id: '@cf/black-forest-labs/flux-2-dev', label: 'CF • Ultra: FLUX.2 Dev Pro (+Ref)' },
+  { id: 'pollinations:flux', label: 'Pollinations • Fast: FLUX' },
+  { id: 'pollinations:zimage', label: 'Pollinations • Med: Z-Image Turbo' },
+  { id: 'pollinations:seedream', label: 'Pollinations • High: Seedream Photo' },
+  { id: 'pollinations:gptimage', label: 'Pollinations • High: GPT Image' },
+  { id: 'pollinations:nanobanana', label: 'Pollinations • Ultra: Nano Banana' },
+  { id: 'gemini-nano-banana-2.1', label: 'Google • Ultra: Nano Banana 2.1' },
+  { id: 'gemini-3-pro-image', label: 'Google • Ultra: Nano Banana Pro' },
+  { id: 'imagen-4.0-generate-001', label: 'Google • Ultra: Imagen 4' },
 ] as const;
 
+export const UNIFIED_MODELS = [
+  { id: 'auto', label: '✨ Auto (Text, Image & Fallback)', group: 'auto' },
+  // Chat & Text
+  { id: 'gemini-4-hydrogen', label: 'Chat • Google Gemini 4 Hydrogen', group: 'chat' },
+  { id: 'gemini-3.8-flash', label: 'Chat • Google Gemini 3.8 Flash', group: 'chat' },
+  { id: 'gemini-3.5-flash-lite', label: 'Chat • Google Gemini 3.5 Flash-Lite', group: 'chat' },
+  { id: 'groq:openai/gpt-oss-120b', label: 'Chat • Groq GPT-OSS 120B', group: 'chat' },
+  { id: 'groq:qwen/qwen3.8-27b', label: 'Chat • Groq Qwen 3.8 27B (Vision)', group: 'chat' },
+  { id: 'groq:openai/gpt-oss-20b', label: 'Chat • Groq GPT-OSS 20B (Fast)', group: 'chat' },
+  { id: '@cf/google/gemma-4-26b-a4b-it', label: 'Chat • Cloudflare Gemma 4 26B', group: 'chat' },
+  // Image Generation
+  { id: '@cf/black-forest-labs/flux-1-schnell', label: 'Image • CF FLUX.1 Schnell (Low/Fast)', group: 'image' },
+  { id: '@cf/bytedance/stable-diffusion-xl-lightning', label: 'Image • CF SDXL Lightning (Draft)', group: 'image' },
+  { id: '@cf/black-forest-labs/flux-2-klein-4b', label: 'Image • CF FLUX.2 Klein 4B (Med)', group: 'image' },
+  { id: '@cf/leonardo/phoenix-1.0', label: 'Image • CF Phoenix 1.0 (Med)', group: 'image' },
+  { id: '@cf/black-forest-labs/flux-2-klein-9b', label: 'Image • CF FLUX.2 Klein 9B (High)', group: 'image' },
+  { id: '@cf/leonardo/lucid-origin', label: 'Image • CF Lucid Origin (High)', group: 'image' },
+  { id: '@cf/black-forest-labs/flux-2-dev', label: 'Image • CF FLUX.2 Dev Pro (Ultra)', group: 'image' },
+  { id: 'pollinations:flux', label: 'Image • Pollinations FLUX (Fast)', group: 'image' },
+  { id: 'pollinations:zimage', label: 'Image • Pollinations Z-Image (Med)', group: 'image' },
+  { id: 'pollinations:seedream', label: 'Image • Pollinations Seedream (High)', group: 'image' },
+  { id: 'pollinations:gptimage', label: 'Image • Pollinations GPT Image (High)', group: 'image' },
+  { id: 'pollinations:nanobanana', label: 'Image • Pollinations Nano Banana (Ultra)', group: 'image' },
+  { id: 'gemini-nano-banana-2.1', label: 'Image • Google Nano Banana 2.1', group: 'image' },
+  { id: 'gemini-3-pro-image', label: 'Image • Google Nano Banana Pro', group: 'image' },
+  { id: 'imagen-4.0-generate-001', label: 'Image • Google Imagen 4', group: 'image' },
+] as const;
+
+export function isImageModelId(id: string): boolean {
+  return UNIFIED_MODELS.some((m) => m.id === id && m.group === 'image');
+}
+
 export const FLOW_MODELS = [
-  { id: 'auto', label: '✨ Auto (Omni → Flow Motion Storyboard)' },
-  { id: 'gemini-omni-1.2-flash', label: 'Google Gemini Omni 1.2 Flash (Audio + Video)' },
-  { id: 'flow-storyboard', label: 'Flow Motion Storyboard (Free Unlimited)' },
+  { id: 'auto', label: '✨ Auto (Omni → Flow Motion)' },
+  { id: 'gemini-omni-1.2-flash', label: 'Google Gemini Omni 1.2 Flash' },
+  { id: 'flow-storyboard', label: 'Flow Motion Storyboard' },
 ] as const;
 
 export const REALISM_MODES: Array<{ value: RealismStyle; label: string }> = [
@@ -140,14 +162,6 @@ function extractImagesFromParts(parts: Part[] = []): ImageAttachment[] {
   });
 }
 
-export async function fetchUsageSnapshot(apiKey: string): Promise<{
-  pollinationsBalance: number | null;
-  openrouterRemainingReq: number | null;
-  openrouterLimitReq: number | null;
-}> {
-  return callSecureBackend('usageSnapshot', {}, undefined, apiKey);
-}
-
 export async function enhancePromptWithGemini(apiKey: string, prompt: string): Promise<string> {
   if (!prompt.trim()) return prompt;
   try {
@@ -179,7 +193,7 @@ export async function streamGeminiChat(params: {
   seed?: number;
   signal?: AbortSignal;
   onChunk: (fullText: string) => void;
-}): Promise<{ text: string; images?: ImageAttachment[]; seed?: number; modelUsed?: string; usage?: UsageUpdate }> {
+}): Promise<{ text: string; images?: ImageAttachment[]; seed?: number; modelUsed?: string }> {
   const contents = params.history.filter((m) => !m.isError).map((msg) => {
     const parts: Part[] = [];
     if (msg.text) parts.push({ text: msg.text });
@@ -200,7 +214,6 @@ export async function streamGeminiChat(params: {
       images?: ImageAttachment[];
       seed?: number;
       modelUsed?: string;
-      usage?: UsageUpdate;
     }>(
       'chat',
       {
@@ -248,7 +261,7 @@ export async function generateChatImage(params: {
   seed?: number;
   strictLock?: boolean;
   signal?: AbortSignal;
-}): Promise<{ text: string; images: ImageAttachment[]; seed?: number; modelUsed?: string; usage?: UsageUpdate }> {
+}): Promise<{ text: string; images: ImageAttachment[]; seed?: number; modelUsed?: string }> {
   const parts: Part[] = [];
   if (params.attachments?.length) {
     if (params.strictLock) parts.push({ text: 'STRICT REFERENCE LOCK: Preserve exact face, outfit, colors, and details from attached reference image(s).' });
@@ -262,7 +275,6 @@ export async function generateChatImage(params: {
       images: ImageAttachment[];
       seed?: number;
       modelUsed?: string;
-      usage?: UsageUpdate;
     }>(
       'chatImage',
       {
@@ -335,7 +347,7 @@ export async function generateWhiskComposition(params: {
   strictLockAll?: boolean;
   refineSourceImage?: ImageAttachment;
   refineInstruction?: string;
-}): Promise<{ text: string; images: ImageAttachment[]; promptSummary: string; seed?: number; modelUsed?: string; usage?: UsageUpdate }> {
+}): Promise<{ text: string; images: ImageAttachment[]; promptSummary: string; seed?: number; modelUsed?: string }> {
   const parts: Part[] = [];
   let hasLockedItem = Boolean(params.strictLockAll);
 
@@ -365,14 +377,13 @@ export async function generateWhiskComposition(params: {
     if (params.extraPrompt.trim()) parts.push({ text: `[ADDITIONAL DIRECTION]: ${params.extraPrompt.trim()}` });
   }
 
-  let result: { text: string; images: ImageAttachment[]; seed?: number; modelUsed?: string; usage?: UsageUpdate };
+  let result: { text: string; images: ImageAttachment[]; seed?: number; modelUsed?: string };
   try {
     result = await callSecureBackend<{
       text: string;
       images: ImageAttachment[];
       seed?: number;
       modelUsed?: string;
-      usage?: UsageUpdate;
     }>(
       'whisk',
       {
@@ -431,7 +442,6 @@ export async function startFlowVideo(params: {
   frames?: ImageAttachment[];
   interactionId?: string;
   engineUsed: string;
-  usage?: UsageUpdate;
 }> {
   return callSecureBackend(
     'flowStart',
@@ -457,4 +467,4 @@ export async function pollFlowVideoStatus(apiKey: string, interactionId: string)
   interactionId: string;
 }> {
   return callSecureBackend('flowStatus', { interactionId }, undefined, apiKey);
-   }
+}
