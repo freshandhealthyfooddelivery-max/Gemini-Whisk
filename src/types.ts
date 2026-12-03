@@ -4,7 +4,7 @@ export type ResolutionTier = 'HD' | 'FHD' | 'UHD' | '2K' | '4K' | '8K';
 export type RealismStyle = 'candid' | 'photo' | 'cinematic' | 'anime' | '3d' | 'art' | 'none';
 export type WhiskCategory = 'subject' | 'scene' | 'style';
 export type GemId = string;
-export type IdentityLockMode = 'face-only' | 'full-person' | 'loose';
+export type IdentityLockMode = 'body-and-face' | 'face-custom-body' | 'full-person' | 'off';
 
 export type FlowModeType = 'text-to-video' | 'frames-to-video' | 'ingredients';
 export type FlowCameraMotion = 'auto' | 'dolly-in' | 'pan-left' | 'pan-right' | 'orbit' | 'handheld' | 'static';
@@ -14,10 +14,13 @@ export interface ProCameraOptions {
   lightingPreset?: string;
   shotFraming?: string;
   colorGrade?: string;
+  bodyBuild?: string;
+  skinTone?: string;
   guidanceScale?: number;
   negativePrompt?: string;
   identityLockMode?: IdentityLockMode;
   hasPoseDressRef?: boolean;
+  autoTranslateBangla?: boolean;
 }
 
 export interface UsageUpdate {
