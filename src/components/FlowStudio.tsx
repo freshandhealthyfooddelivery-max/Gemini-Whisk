@@ -46,7 +46,7 @@ export function FlowStudio({
   const [cameraMotion, setCameraMotion] = useState<FlowCameraMotion>('dolly-in');
 
   const [lockedPerson, setLockedPerson] = useState<ImageAttachment | null>(null);
-  const [identityLockMode, setIdentityLockMode] = useState<IdentityLockMode>('face-only');
+  const [identityLockMode, setIdentityLockMode] = useState<IdentityLockMode>('body-and-face');
   const [refImages, setRefImages] = useState<ImageAttachment[]>([]);
 
   const [loading, setLoading] = useState(false);
@@ -71,9 +71,10 @@ export function FlowStudio({
     const files = Array.from(e.target.files || []);
     e.target.value = '';
     if (!files.length) return;
-    const converted = await Promise.all(files.map((f) => fileToOptimizedAttachment(f, 512)));
+    const converted = await Promise.all(files.map((f) => fileToOptimizedAttachment(f, 504)));
     if (isLockSlot) {
       setLockedPerson(converted[0]);
+      if (identityLockMode === 'off') setIdentityLockMode('body-and-face');
     } else {
       setRefImages((prev) => [...prev, ...converted].slice(0, 5));
     }
@@ -94,8 +95,9 @@ export function FlowStudio({
     setLoading(true);
     setStatusLabel('Starting Flow engine...');
 
+    const lockActive = identityLockMode !== 'off';
     const allRefs: ImageAttachment[] = [];
-    if (lockedPerson) allRefs.push(lockedPerson);
+    if (lockActive && lockedPerson) allRefs.push(lockedPerson);
     allRefs.push(...refImages);
 
     try {
@@ -107,7 +109,7 @@ export function FlowStudio({
         durationSec,
         resolution,
         cameraMotion,
-        identityLockMode: lockedPerson ? identityLockMode : 'loose',
+        identityLockMode: lockActive && lockedPerson ? identityLockMode : 'off',
         refImages: allRefs,
         previousInteractionId: prevInteractionId,
       });
@@ -170,7 +172,7 @@ export function FlowStudio({
   };
 
   const handleGenerate = () => {
-    if (!prompt.trim() && !lockedPerson && refImages.length === 0) {
+    if (!prompt.trim() && !(identityLockMode !== 'off' && lockedPerson) && refImages.length === 0) {
       setError('Enter a video scene prompt or attach a locked person / frame.');
       return;
     }
@@ -234,7 +236,7 @@ export function FlowStudio({
 
       <div className={`rounded-2xl border p-3 flex flex-wrap items-center justify-between gap-2 ${darkMode ? 'bg-[#1E1F20] border-amber-500/30' : 'bg-amber-50 border-amber-200'}`}>
         <div className="flex items-center gap-2.5">
-          {lockedPerson ? (
+          {lockedPerson && identityLockMode !== 'off' ? (
             <div className="relative">
               <img src={lockedPerson.previewUrl} alt="Locked person" className="w-11 h-11 rounded-xl object-cover border border-amber-400/60" />
               <button onClick={() => setLockedPerson(null)} className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-black text-white flex items-center justify-center"><X className="w-2.5 h-2.5" /></button>
@@ -251,7 +253,7 @@ export function FlowStudio({
           <select
             value={identityLockMode}
             onChange={(e) => setIdentityLockMode(e.target.value as IdentityLockMode)}
-            className="px-2.5 py-1.5 rounded-xl text-[11px] bg-[#131314] border border-[#333537] text-amber-200 outline-none"
+            className="px-2.5 py-1.5 rounded-xl text-[11px] bg-[#131314] border border-[#333537] text-amber-200 outline-none max-w-[220px]"
           >
             {IDENTITY_LOCK_MODES.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
           </select>
@@ -401,4 +403,4 @@ export function FlowStudio({
       )}
     </div>
   );
-    }
+   }
