@@ -27,13 +27,12 @@ export const CHAT_MODELS = [
 
 export const IMAGE_MODELS = [
   { id: 'auto', label: '✨ Auto (Smart Fallback • Best Quality)' },
-  { id: '@cf/black-forest-labs/flux-1-schnell', label: 'CF • Low: FLUX.1 Schnell (Fast)' },
-  { id: '@cf/bytedance/stable-diffusion-xl-lightning', label: 'CF • Low: SDXL Lightning (Draft)' },
-  { id: '@cf/black-forest-labs/flux-2-klein-4b', label: 'CF • Med: FLUX.2 Klein 4B (+Ref)' },
+  { id: '@cf/black-forest-labs/flux-2-dev', label: 'CF • Ultra: FLUX.2 Dev Pro (+Ref Lock)' },
+  { id: '@cf/black-forest-labs/flux-2-klein-9b', label: 'CF • High: FLUX.2 Klein 9B (+Ref Lock)' },
+  { id: '@cf/black-forest-labs/flux-2-klein-4b', label: 'CF • Med: FLUX.2 Klein 4B (+Ref Lock)' },
+  { id: '@cf/black-forest-labs/flux-1-schnell', label: 'CF • Low/Fast: FLUX.1 Schnell (Text Only)' },
   { id: '@cf/leonardo/phoenix-1.0', label: 'CF • Med: Leonardo Phoenix 1.0' },
-  { id: '@cf/black-forest-labs/flux-2-klein-9b', label: 'CF • High: FLUX.2 Klein 9B (+Ref)' },
   { id: '@cf/leonardo/lucid-origin', label: 'CF • High: Leonardo Lucid Origin' },
-  { id: '@cf/black-forest-labs/flux-2-dev', label: 'CF • Ultra: FLUX.2 Dev Pro (+Ref)' },
   { id: 'pollinations:flux', label: 'Pollinations • Fast: FLUX' },
   { id: 'pollinations:zimage', label: 'Pollinations • Med: Z-Image Turbo' },
   { id: 'pollinations:seedream', label: 'Pollinations • High: Seedream Photo' },
@@ -53,13 +52,12 @@ export const UNIFIED_MODELS = [
   { id: 'groq:qwen/qwen3.8-27b', label: 'Chat • Groq Qwen 3.8 27B (Vision)', group: 'chat' },
   { id: 'groq:openai/gpt-oss-20b', label: 'Chat • Groq GPT-OSS 20B (Fast)', group: 'chat' },
   { id: '@cf/google/gemma-4-26b-a4b-it', label: 'Chat • Cloudflare Gemma 4 26B', group: 'chat' },
-  { id: '@cf/black-forest-labs/flux-1-schnell', label: 'Image • CF FLUX.1 Schnell (Low/Fast)', group: 'image' },
-  { id: '@cf/bytedance/stable-diffusion-xl-lightning', label: 'Image • CF SDXL Lightning (Draft)', group: 'image' },
-  { id: '@cf/black-forest-labs/flux-2-klein-4b', label: 'Image • CF FLUX.2 Klein 4B (Med +Lock)', group: 'image' },
-  { id: '@cf/leonardo/phoenix-1.0', label: 'Image • CF Phoenix 1.0 (Med)', group: 'image' },
-  { id: '@cf/black-forest-labs/flux-2-klein-9b', label: 'Image • CF FLUX.2 Klein 9B (High +Lock)', group: 'image' },
-  { id: '@cf/leonardo/lucid-origin', label: 'Image • CF Lucid Origin (High)', group: 'image' },
   { id: '@cf/black-forest-labs/flux-2-dev', label: 'Image • CF FLUX.2 Dev Pro (Ultra +Lock)', group: 'image' },
+  { id: '@cf/black-forest-labs/flux-2-klein-9b', label: 'Image • CF FLUX.2 Klein 9B (High +Lock)', group: 'image' },
+  { id: '@cf/black-forest-labs/flux-2-klein-4b', label: 'Image • CF FLUX.2 Klein 4B (Med +Lock)', group: 'image' },
+  { id: '@cf/black-forest-labs/flux-1-schnell', label: 'Image • CF FLUX.1 Schnell (Low/Fast)', group: 'image' },
+  { id: '@cf/leonardo/phoenix-1.0', label: 'Image • CF Phoenix 1.0 (Med)', group: 'image' },
+  { id: '@cf/leonardo/lucid-origin', label: 'Image • CF Lucid Origin (High)', group: 'image' },
   { id: 'pollinations:flux', label: 'Image • Pollinations FLUX (Fast)', group: 'image' },
   { id: 'pollinations:zimage', label: 'Image • Pollinations Z-Image (Med)', group: 'image' },
   { id: 'pollinations:seedream', label: 'Image • Pollinations Seedream (High)', group: 'image' },
@@ -87,11 +85,11 @@ export const REALISM_MODES: Array<{ value: RealismStyle; label: string }> = [
   { value: '3d', label: '3D Octane Studio' },
   { value: 'anime', label: 'Anime Film' },
   { value: 'art', label: 'Fine Art' },
-  { value: 'none', label: 'Exact Raw Prompt' },
+  { value: 'none', label: 'Off (Raw Prompt)' },
 ];
 
 export const CAMERA_BODIES = [
-  { value: 'auto', label: 'Camera: Auto' },
+  { value: 'auto', label: 'Camera: Off/Auto' },
   { value: 'iphone16', label: 'iPhone 16 Pro Candid' },
   { value: 'sony_a7rv', label: 'Sony A7R V (DSLR)' },
   { value: 'canon_r5', label: 'Canon EOS R5 (Skin Tone)' },
@@ -101,7 +99,7 @@ export const CAMERA_BODIES = [
 ] as const;
 
 export const CAMERA_PRESETS: Array<{ value: string; label: string }> = [
-  { value: 'auto', label: 'Lens: Auto' },
+  { value: 'auto', label: 'Lens: Off/Auto' },
   { value: 'wide24', label: '24mm f/2.8 Wide' },
   { value: 'street35', label: '35mm f/2.0 Street' },
   { value: 'natural50', label: '50mm f/1.4 Natural' },
@@ -111,7 +109,7 @@ export const CAMERA_PRESETS: Array<{ value: string; label: string }> = [
 ];
 
 export const LIGHTING_PRESETS = [
-  { value: 'auto', label: 'Light: Auto' },
+  { value: 'auto', label: 'Light: Off/Auto' },
   { value: 'daylight', label: 'Natural Daylight' },
   { value: 'golden', label: 'Golden Hour Sunset' },
   { value: 'overcast', label: 'Soft Overcast Shade' },
@@ -123,9 +121,10 @@ export const LIGHTING_PRESETS = [
 
 export const SHOT_FRAMINGS = [
   { value: 'auto', label: 'Frame: Auto' },
+  { value: 'fullbody', label: 'Full Body (Head-to-Toe)' },
+  { value: 'three_quarter', label: '3/4 Body (Knee-Up)' },
+  { value: 'medium', label: 'Half Body (Waist-Up)' },
   { value: 'closeup', label: 'Close-Up Face' },
-  { value: 'medium', label: 'Medium Waist-Up' },
-  { value: 'fullbody', label: 'Full Body' },
   { value: 'eyelevel', label: 'Eye-Level Candid' },
   { value: 'lowangle', label: 'Low-Angle Hero' },
   { value: 'ots', label: 'Over-the-Shoulder' },
@@ -133,11 +132,28 @@ export const SHOT_FRAMINGS = [
 ] as const;
 
 export const COLOR_GRADES = [
-  { value: 'auto', label: 'Color: Natural' },
+  { value: 'auto', label: 'Color: Off/Natural' },
   { value: 'warm_cine', label: 'Warm Cinematic' },
   { value: 'cool_moody', label: 'Cool Moody' },
   { value: 'kodak', label: 'Kodak Film Warmth' },
   { value: 'bw_contrast', label: 'B&W Editorial' },
+] as const;
+
+export const BODY_BUILDS = [
+  { value: 'original', label: 'Body: Keep Original' },
+  { value: 'slim', label: 'Body: Slim / Lean' },
+  { value: 'athletic', label: 'Body: Fit / Athletic' },
+  { value: 'muscular', label: 'Body: Muscular / Broad' },
+  { value: 'chubby', label: 'Body: Healthy / Chubby' },
+  { value: 'heavy', label: 'Body: Heavy / Plus-Size' },
+] as const;
+
+export const SKIN_TONES = [
+  { value: 'original', label: 'Skin: Keep Original' },
+  { value: 'clear_glow', label: 'Skin: Clean & Glowing (Same Person)' },
+  { value: 'fairer_bright', label: 'Skin: Fairer & Brighter (Same Face)' },
+  { value: 'warm_tan', label: 'Skin: Warm Wheatish / Tan' },
+  { value: 'deep_rich', label: 'Skin: Deep Rich Tone' },
 ] as const;
 
 export const GUIDANCE_LEVELS = [
@@ -147,17 +163,18 @@ export const GUIDANCE_LEVELS = [
 ] as const;
 
 export const IDENTITY_LOCK_MODES: Array<{ value: IdentityLockMode; label: string }> = [
-  { value: 'face-only', label: '🔒 Face 100% Lock (Free Dress & Pose)' },
-  { value: 'full-person', label: '🔒 Person + Dress Lock (Scene Only)' },
-  { value: 'loose', label: 'Loose Reference' },
+  { value: 'body-and-face', label: '🔒 Keep Face & Body 100% (Change Dress/Pose)' },
+  { value: 'face-custom-body', label: '✨ Lock Face Only (Edit Body/Skin Tone)' },
+  { value: 'full-person', label: '🔒 Full Person + Dress Lock (Scene Only)' },
+  { value: 'off', label: '🔓 Lock OFF (Free)' },
 ];
 
 export const ASPECT_RATIOS: Array<{ value: AspectRatio; label: string }> = [
   { value: '1:1', label: '1:1 Square' },
+  { value: '3:4', label: '3:4 Portrait (Half/Full)' },
+  { value: '9:16', label: '9:16 Tall Full Body' },
   { value: '16:9', label: '16:9 Wide' },
-  { value: '9:16', label: '9:16 Reels' },
   { value: '4:3', label: '4:3 Classic' },
-  { value: '3:4', label: '3:4 Portrait' },
   { value: '21:9', label: '21:9 Cinema' },
   { value: '3:2', label: '3:2 Photo' },
   { value: '2:3', label: '2:3 Poster' },
@@ -408,11 +425,11 @@ export async function generateWhiskComposition(params: {
 
   if (params.refineSourceImage && params.refineInstruction) {
     hasLockedItem = true;
-    parts.push({ text: `Edit image 0 strictly preserving exact identity and layout while applying: "${params.refineInstruction}".` });
+    parts.push({ text: `Edit image 1 strictly preserving exact identity and layout while applying: "${params.refineInstruction}".` });
     parts.push({ inlineData: { mimeType: params.refineSourceImage.mimeType, data: params.refineSourceImage.data } });
   } else {
-    parts.push({ text: 'Synthesize ONE cohesive ultra-realistic image seamlessly combining the SUBJECT, SCENE, and STYLE references below.' });
-    let imgCounter = 0;
+    parts.push({ text: 'Synthesize ONE cohesive ultra-realistic photograph seamlessly combining the SUBJECT, SCENE, and STYLE references below.' });
+    let imgCounter = 1;
     const appendGroup = (label: string, items: WhiskCardItem[]) => {
       items.forEach((item, idx) => {
         if (item.locked) hasLockedItem = true;
