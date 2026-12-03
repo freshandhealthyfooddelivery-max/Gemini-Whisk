@@ -26,18 +26,20 @@ export const CHAT_MODELS = [
 ] as const;
 
 export const IMAGE_MODELS = [
-  { id: 'auto', label: '✨ Auto (Smart Fallback • Best Quality)' },
+  { id: 'auto', label: '✨ Auto (Smart Fallback • CF + Pollinations)' },
   { id: '@cf/black-forest-labs/flux-2-dev', label: 'CF • Ultra: FLUX.2 Dev Pro (+Ref Lock)' },
   { id: '@cf/black-forest-labs/flux-2-klein-9b', label: 'CF • High: FLUX.2 Klein 9B (+Ref Lock)' },
   { id: '@cf/black-forest-labs/flux-2-klein-4b', label: 'CF • Med: FLUX.2 Klein 4B (+Ref Lock)' },
   { id: '@cf/black-forest-labs/flux-1-schnell', label: 'CF • Low/Fast: FLUX.1 Schnell (Text Only)' },
   { id: '@cf/leonardo/phoenix-1.0', label: 'CF • Med: Leonardo Phoenix 1.0' },
   { id: '@cf/leonardo/lucid-origin', label: 'CF • High: Leonardo Lucid Origin' },
-  { id: 'pollinations:flux', label: 'Pollinations • Fast: FLUX' },
+  { id: 'pollinations:nanobanana', label: 'Pollinations • Ultra: Nano Banana (+Ref Lock)' },
+  { id: 'pollinations:seedream', label: 'Pollinations • High: Seedream (+Ref Lock)' },
+  { id: 'pollinations:klein', label: 'Pollinations • Med: FLUX.2 Klein (+Ref Lock)' },
+  { id: 'pollinations:kontext', label: 'Pollinations • High: FLUX Kontext (+Ref Lock)' },
+  { id: 'pollinations:gptimage', label: 'Pollinations • High: GPT Image (+Ref Lock)' },
   { id: 'pollinations:zimage', label: 'Pollinations • Med: Z-Image Turbo' },
-  { id: 'pollinations:seedream', label: 'Pollinations • High: Seedream Photo' },
-  { id: 'pollinations:gptimage', label: 'Pollinations • High: GPT Image' },
-  { id: 'pollinations:nanobanana', label: 'Pollinations • Ultra: Nano Banana' },
+  { id: 'pollinations:flux', label: 'Pollinations • Fast: FLUX' },
   { id: 'gemini-nano-banana-2.1', label: 'Google • Ultra: Nano Banana 2.1' },
   { id: 'gemini-3-pro-image', label: 'Google • Ultra: Nano Banana Pro' },
   { id: 'imagen-4.0-generate-001', label: 'Google • Ultra: Imagen 4' },
@@ -58,11 +60,13 @@ export const UNIFIED_MODELS = [
   { id: '@cf/black-forest-labs/flux-1-schnell', label: 'Image • CF FLUX.1 Schnell (Low/Fast)', group: 'image' },
   { id: '@cf/leonardo/phoenix-1.0', label: 'Image • CF Phoenix 1.0 (Med)', group: 'image' },
   { id: '@cf/leonardo/lucid-origin', label: 'Image • CF Lucid Origin (High)', group: 'image' },
-  { id: 'pollinations:flux', label: 'Image • Pollinations FLUX (Fast)', group: 'image' },
+  { id: 'pollinations:nanobanana', label: 'Image • Pollinations Nano Banana (+Lock)', group: 'image' },
+  { id: 'pollinations:seedream', label: 'Image • Pollinations Seedream (+Lock)', group: 'image' },
+  { id: 'pollinations:klein', label: 'Image • Pollinations FLUX.2 Klein (+Lock)', group: 'image' },
+  { id: 'pollinations:kontext', label: 'Image • Pollinations Kontext (+Lock)', group: 'image' },
+  { id: 'pollinations:gptimage', label: 'Image • Pollinations GPT Image (+Lock)', group: 'image' },
   { id: 'pollinations:zimage', label: 'Image • Pollinations Z-Image (Med)', group: 'image' },
-  { id: 'pollinations:seedream', label: 'Image • Pollinations Seedream (High)', group: 'image' },
-  { id: 'pollinations:gptimage', label: 'Image • Pollinations GPT Image (High)', group: 'image' },
-  { id: 'pollinations:nanobanana', label: 'Image • Pollinations Nano Banana (Ultra)', group: 'image' },
+  { id: 'pollinations:flux', label: 'Image • Pollinations FLUX (Fast)', group: 'image' },
   { id: 'gemini-nano-banana-2.1', label: 'Image • Google Nano Banana 2.1', group: 'image' },
   { id: 'gemini-3-pro-image', label: 'Image • Google Nano Banana Pro', group: 'image' },
   { id: 'imagen-4.0-generate-001', label: 'Image • Google Imagen 4', group: 'image' },
@@ -206,14 +210,30 @@ async function callSecureBackend<T>(
   if (token) headers.Authorization = `Bearer ${token}`;
   if (personalApiKey?.trim()) headers['X-Gemini-Key'] = personalApiKey.trim();
 
-  const res = await fetch(RESOLVED_API_ENDPOINT, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ action, payload }),
-    signal,
-  });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Request failed.');
+  let res: Response;
+  try {
+    res = await fetch(RESOLVED_API_ENDPOINT, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ action, payload }),
+      signal,
+    });
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    throw new Error('Network connection interrupted or server timed out. Please try again.');
+  }
+
+  const rawText = await res.text();
+  let data: Record<string, unknown> = {};
+  try {
+    data = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : {};
+  } catch {
+    throw new Error(`Server returned invalid response (${res.status}).`);
+  }
+
+  if (!res.ok) {
+    throw new Error(String(data.error || `Server error (${res.status}).`));
+  }
   return data as T;
 }
 
@@ -263,15 +283,21 @@ export async function streamGeminiChat(params: {
   signal?: AbortSignal;
   onChunk: (fullText: string) => void;
 }): Promise<{ text: string; images?: ImageAttachment[]; seed?: number; modelUsed?: string }> {
-  const contents = params.history.filter((m) => !m.isError).map((msg) => {
-    const parts: Part[] = [];
-    if (msg.text) parts.push({ text: msg.text });
-    if (msg.images?.length) msg.images.forEach((img) => parts.push({ inlineData: { mimeType: img.mimeType, data: img.data } }));
-    return { role: msg.role, parts };
-  });
+  // Send ONLY text from past history (prevents 4.5MB Vercel payload limit / "Failed to fetch")
+  const contents = params.history
+    .filter((m) => !m.isError)
+    .slice(-12)
+    .map((msg) => {
+      const parts: Part[] = [];
+      if (msg.text) parts.push({ text: msg.text });
+      else if (msg.images?.length) parts.push({ text: '[Generated image]' });
+      return { role: msg.role, parts };
+    });
 
   const currentParts: Part[] = [];
-  if (params.attachments?.length) params.attachments.forEach((img) => currentParts.push({ inlineData: { mimeType: img.mimeType, data: img.data } }));
+  if (params.attachments?.length) {
+    params.attachments.forEach((img) => currentParts.push({ inlineData: { mimeType: img.mimeType, data: img.data } }));
+  }
   currentParts.push({ text: params.prompt });
   contents.push({ role: 'user', parts: currentParts });
 
