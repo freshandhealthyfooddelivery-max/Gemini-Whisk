@@ -9,6 +9,33 @@ export type IdentityLockMode = 'body-and-face' | 'face-custom-body' | 'full-pers
 export type FlowModeType = 'text-to-video' | 'frames-to-video' | 'ingredients';
 export type FlowCameraMotion = 'auto' | 'dolly-in' | 'pan-left' | 'pan-right' | 'orbit' | 'handheld' | 'static';
 
+export interface CustomApiProvider {
+  id: string;
+  name: string;
+  kind: 'text' | 'image';
+  endpoint: string;
+  apiKey: string;
+  modelId: string;
+  dailyLimitLabel?: string;
+  enabled: boolean;
+}
+
+export interface TieredModelItem {
+  id: string;
+  label: string;
+  group: 'auto' | 'chat' | 'image';
+  costLabel: string;
+  supportsLock?: boolean;
+}
+
+export interface CompanyTierGroup {
+  companyId: string;
+  companyName: string;
+  limitBadge: string;
+  kind: 'Chat & Vision' | 'Image Studio' | 'Chat + Image' | 'Custom API';
+  models: TieredModelItem[];
+}
+
 export interface ProCameraOptions {
   cameraBody?: string;
   lightingPreset?: string;
@@ -24,7 +51,7 @@ export interface ProCameraOptions {
 }
 
 export interface UsageUpdate {
-  provider: 'gemini' | 'cloudflare' | 'pollinations' | 'groq' | 'openrouter';
+  provider: 'gemini' | 'cloudflare' | 'pollinations' | 'groq' | 'openrouter' | 'ovh' | 'horde' | 'custom';
   model: string;
   costLabel: string;
   cfNeuronsSpent?: number;
