@@ -3,6 +3,8 @@ import { getFirebaseIdToken } from '../lib/firebase';
 import {
   AspectRatio,
   ChatMessage,
+  CompanyTierGroup,
+  CustomApiProvider,
   CustomGem,
   FlowCameraMotion,
   IdentityLockMode,
@@ -13,68 +15,184 @@ import {
   WhiskCardItem,
 } from '../types';
 
-export const CHAT_MODELS = [
-  { id: 'auto', label: '✨ Auto (Smart Router)' },
-  { id: 'gemini-4-hydrogen', label: 'Google • Gemini 4 Hydrogen (Fast & Smart)' },
-  { id: 'gemini-3.8-flash', label: 'Google • Gemini 3.8 Flash (Coding & Logic)' },
-  { id: 'gemini-3.5-flash-lite', label: 'Google • Gemini 3.5 Flash-Lite' },
-  { id: 'groq:openai/gpt-oss-120b', label: 'Groq • GPT-OSS 120B (500 tok/s)' },
-  { id: 'groq:qwen/qwen3.8-27b', label: 'Groq • Qwen 3.8 27B (Vision + Reasoning)' },
-  { id: 'groq:openai/gpt-oss-20b', label: 'Groq • GPT-OSS 20B (Ultra Fast)' },
-  { id: 'groq:openai/gpt-oss-safeguard-20b', label: 'Groq • GPT-OSS Safeguard 20B' },
-  { id: '@cf/google/gemma-4-26b-a4b-it', label: 'Cloudflare • Gemma 4 26B' },
-] as const;
+const CUSTOM_APIS_STORAGE_KEY = 'triflow_custom_apis';
 
-export const IMAGE_MODELS = [
-  { id: 'auto', label: '✨ Auto (Smart Fallback • CF + Pollinations)' },
-  { id: '@cf/black-forest-labs/flux-2-dev', label: 'CF • Ultra: FLUX.2 Dev Pro (+Ref Lock)' },
-  { id: '@cf/black-forest-labs/flux-2-klein-9b', label: 'CF • High: FLUX.2 Klein 9B (+Ref Lock)' },
-  { id: '@cf/black-forest-labs/flux-2-klein-4b', label: 'CF • Med: FLUX.2 Klein 4B (+Ref Lock)' },
-  { id: '@cf/black-forest-labs/flux-1-schnell', label: 'CF • Low/Fast: FLUX.1 Schnell (Text Only)' },
-  { id: '@cf/leonardo/phoenix-1.0', label: 'CF • Med: Leonardo Phoenix 1.0' },
-  { id: '@cf/leonardo/lucid-origin', label: 'CF • High: Leonardo Lucid Origin' },
-  { id: 'pollinations:nanobanana', label: 'Pollinations • Ultra: Nano Banana (+Ref Lock)' },
-  { id: 'pollinations:seedream', label: 'Pollinations • High: Seedream (+Ref Lock)' },
-  { id: 'pollinations:klein', label: 'Pollinations • Med: FLUX.2 Klein (+Ref Lock)' },
-  { id: 'pollinations:kontext', label: 'Pollinations • High: FLUX Kontext (+Ref Lock)' },
-  { id: 'pollinations:gptimage', label: 'Pollinations • High: GPT Image (+Ref Lock)' },
-  { id: 'pollinations:zimage', label: 'Pollinations • Med: Z-Image Turbo' },
-  { id: 'pollinations:flux', label: 'Pollinations • Fast: FLUX' },
-  { id: 'gemini-nano-banana-2.1', label: 'Google • Ultra: Nano Banana 2.1' },
-  { id: 'gemini-3-pro-image', label: 'Google • Ultra: Nano Banana Pro' },
-  { id: 'imagen-4.0-generate-001', label: 'Google • Ultra: Imagen 4' },
-] as const;
+export function getCustomApis(): CustomApiProvider[] {
+  try {
+    const raw = localStorage.getItem(CUSTOM_APIS_STORAGE_KEY);
+    return raw ? (JSON.parse(raw) as CustomApiProvider[]) : [];
+  } catch {
+    return [];
+  }
+}
 
-export const UNIFIED_MODELS = [
-  { id: 'auto', label: '✨ Auto (Text, Image & Fallback)', group: 'auto' },
-  { id: 'gemini-4-hydrogen', label: 'Chat • Google Gemini 4 Hydrogen', group: 'chat' },
-  { id: 'gemini-3.8-flash', label: 'Chat • Google Gemini 3.8 Flash', group: 'chat' },
-  { id: 'gemini-3.5-flash-lite', label: 'Chat • Google Gemini 3.5 Flash-Lite', group: 'chat' },
-  { id: 'groq:openai/gpt-oss-120b', label: 'Chat • Groq GPT-OSS 120B', group: 'chat' },
-  { id: 'groq:qwen/qwen3.8-27b', label: 'Chat • Groq Qwen 3.8 27B (Vision)', group: 'chat' },
-  { id: 'groq:openai/gpt-oss-20b', label: 'Chat • Groq GPT-OSS 20B (Fast)', group: 'chat' },
-  { id: '@cf/google/gemma-4-26b-a4b-it', label: 'Chat • Cloudflare Gemma 4 26B', group: 'chat' },
-  { id: '@cf/black-forest-labs/flux-2-dev', label: 'Image • CF FLUX.2 Dev Pro (Ultra +Lock)', group: 'image' },
-  { id: '@cf/black-forest-labs/flux-2-klein-9b', label: 'Image • CF FLUX.2 Klein 9B (High +Lock)', group: 'image' },
-  { id: '@cf/black-forest-labs/flux-2-klein-4b', label: 'Image • CF FLUX.2 Klein 4B (Med +Lock)', group: 'image' },
-  { id: '@cf/black-forest-labs/flux-1-schnell', label: 'Image • CF FLUX.1 Schnell (Low/Fast)', group: 'image' },
-  { id: '@cf/leonardo/phoenix-1.0', label: 'Image • CF Phoenix 1.0 (Med)', group: 'image' },
-  { id: '@cf/leonardo/lucid-origin', label: 'Image • CF Lucid Origin (High)', group: 'image' },
-  { id: 'pollinations:nanobanana', label: 'Image • Pollinations Nano Banana (+Lock)', group: 'image' },
-  { id: 'pollinations:seedream', label: 'Image • Pollinations Seedream (+Lock)', group: 'image' },
-  { id: 'pollinations:klein', label: 'Image • Pollinations FLUX.2 Klein (+Lock)', group: 'image' },
-  { id: 'pollinations:kontext', label: 'Image • Pollinations Kontext (+Lock)', group: 'image' },
-  { id: 'pollinations:gptimage', label: 'Image • Pollinations GPT Image (+Lock)', group: 'image' },
-  { id: 'pollinations:zimage', label: 'Image • Pollinations Z-Image (Med)', group: 'image' },
-  { id: 'pollinations:flux', label: 'Image • Pollinations FLUX (Fast)', group: 'image' },
-  { id: 'gemini-nano-banana-2.1', label: 'Image • Google Nano Banana 2.1', group: 'image' },
-  { id: 'gemini-3-pro-image', label: 'Image • Google Nano Banana Pro', group: 'image' },
-  { id: 'imagen-4.0-generate-001', label: 'Image • Google Imagen 4', group: 'image' },
-] as const;
+export function saveCustomApis(apis: CustomApiProvider[]) {
+  try {
+    localStorage.setItem(CUSTOM_APIS_STORAGE_KEY, JSON.stringify(apis));
+  } catch {
+    // ignore
+  }
+}
+
+// Tiered Company Catalog: ordered from lowest daily limit at top -> highest/unlimited at bottom
+export const STATIC_MODEL_COMPANIES: CompanyTierGroup[] = [
+  {
+    companyId: 'openrouter',
+    companyName: 'OpenRouter',
+    limitBadge: '50 req/day • 20/min',
+    kind: 'Chat & Vision',
+    models: [
+      { id: 'openrouter:openrouter/free', label: 'OpenRouter Auto Free', group: 'chat', costLabel: '1 req / ~2K tok' },
+      { id: 'openrouter:google/gemma-4-31b-it:free', label: 'Gemma 4 31B (Free)', group: 'chat', costLabel: '1 req' },
+      { id: 'openrouter:nvidia/nemotron-3-super:free', label: 'Nemotron 3 Super (Free)', group: 'chat', costLabel: '1 req' },
+      { id: 'openrouter:qwen/qwen3-coder:free', label: 'Qwen 3 Coder (Free)', group: 'chat', costLabel: '1 req' },
+    ],
+  },
+  {
+    companyId: 'ovh',
+    companyName: 'OVHcloud AI',
+    limitBadge: '~400 req/day • 12/min',
+    kind: 'Chat & Vision',
+    models: [
+      { id: 'ovh:Meta-Llama-3_3-70B-Instruct', label: 'Llama 3.3 70B Instruct', group: 'chat', costLabel: '1 req • Free' },
+      { id: 'ovh:Qwen2.5-VL-72B-Instruct', label: 'Qwen 2.5 VL 72B (Vision)', group: 'chat', costLabel: '1 req • Free' },
+      { id: 'ovh:Qwen2.5-Coder-32B-Instruct', label: 'Qwen 2.5 Coder 32B', group: 'chat', costLabel: '1 req • Free' },
+      { id: 'ovh:DeepSeek-R1-Distill-Llama-70B', label: 'DeepSeek R1 Llama 70B', group: 'chat', costLabel: '1 req • Free' },
+    ],
+  },
+  {
+    companyId: 'groq',
+    companyName: 'Groq LPU',
+    limitBadge: '1,000 req/day • 200K tok/day',
+    kind: 'Chat & Vision',
+    models: [
+      { id: 'groq:openai/gpt-oss-120b', label: 'GPT-OSS 120B (500 tok/s)', group: 'chat', costLabel: '~1.5K tok/msg' },
+      { id: 'groq:qwen/qwen3.8-27b', label: 'Qwen 3.8 27B (Vision)', group: 'chat', costLabel: '~1.5K tok/msg' },
+      { id: 'groq:openai/gpt-oss-20b', label: 'GPT-OSS 20B (1,000 tok/s)', group: 'chat', costLabel: '~1K tok/msg' },
+      { id: 'groq:openai/gpt-oss-safeguard-20b', label: 'GPT-OSS Safeguard 20B', group: 'chat', costLabel: '~1K tok/msg' },
+    ],
+  },
+  {
+    companyId: 'google',
+    companyName: 'Google Gemini',
+    limitBadge: '1,500 chat/day • Img Billing',
+    kind: 'Chat + Image',
+    models: [
+      { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (Chat)', group: 'chat', costLabel: '~1K tok/msg' },
+      { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (Coding)', group: 'chat', costLabel: '~1.5K tok/msg' },
+      { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite', group: 'chat', costLabel: '~800 tok/msg' },
+      { id: 'gemini-nano-banana-2.1', label: 'Nano Banana 2.1 (Img)', group: 'image', costLabel: '$0.034/img', supportsLock: true },
+      { id: 'gemini-3-pro-image', label: 'Nano Banana Pro (Img)', group: 'image', costLabel: '$0.134/img', supportsLock: true },
+      { id: 'imagen-4.0-generate-001', label: 'Imagen 4 (Img)', group: 'image', costLabel: '$0.04/img' },
+    ],
+  },
+  {
+    companyId: 'cloudflare',
+    companyName: 'Cloudflare Workers AI',
+    limitBadge: '10,000 Neurons/day • Private',
+    kind: 'Chat + Image',
+    models: [
+      { id: '@cf/black-forest-labs/flux-1-schnell', label: 'FLUX.1 Schnell (Fast)', group: 'image', costLabel: '~58 N (~170/day)' },
+      { id: '@cf/black-forest-labs/flux-2-klein-4b', label: 'FLUX.2 Klein 4B', group: 'image', costLabel: '~150 N • +Lock', supportsLock: true },
+      { id: '@cf/leonardo/phoenix-1.0', label: 'Leonardo Phoenix 1.0', group: 'image', costLabel: '~250 N' },
+      { id: '@cf/black-forest-labs/flux-2-klein-9b', label: 'FLUX.2 Klein 9B', group: 'image', costLabel: '~450 N • +Lock', supportsLock: true },
+      { id: '@cf/black-forest-labs/flux-2-dev', label: 'FLUX.2 Dev Pro (Ultra)', group: 'image', costLabel: '~3,000 N • +Lock', supportsLock: true },
+      { id: '@cf/leonardo/lucid-origin', label: 'Leonardo Lucid Origin', group: 'image', costLabel: '~5,820 N' },
+      { id: '@cf/google/gemma-4-26b-a4b-it', label: 'Gemma 4 26B (Chat)', group: 'chat', costLabel: '~15 N/msg' },
+    ],
+  },
+  {
+    companyId: 'pollinations',
+    companyName: 'Pollinations.ai',
+    limitBadge: 'Pollen Refill • Private Mode',
+    kind: 'Image Studio',
+    models: [
+      { id: 'pollinations:flux', label: 'FLUX Schnell', group: 'image', costLabel: '~0.002 Pollen' },
+      { id: 'pollinations:zimage', label: 'Z-Image Turbo', group: 'image', costLabel: '~0.004 Pollen' },
+      { id: 'pollinations:klein', label: 'FLUX.2 Klein', group: 'image', costLabel: '~0.01 Pollen • +Lock', supportsLock: true },
+      { id: 'pollinations:seedream', label: 'Seedream Photo', group: 'image', costLabel: '~0.03 Pollen • +Lock', supportsLock: true },
+      { id: 'pollinations:kontext', label: 'FLUX.1 Kontext', group: 'image', costLabel: '~0.03 Pollen • +Lock', supportsLock: true },
+      { id: 'pollinations:gptimage', label: 'GPT Image', group: 'image', costLabel: '~0.04 Pollen • +Lock', supportsLock: true },
+      { id: 'pollinations:nanobanana', label: 'Nano Banana', group: 'image', costLabel: '~0.04 Pollen • +Lock', supportsLock: true },
+    ],
+  },
+  {
+    companyId: 'horde',
+    companyName: 'AI Horde',
+    limitBadge: 'Unlimited Free • Queue 10-40s',
+    kind: 'Image Studio',
+    models: [
+      { id: 'horde:FLUX.1-Schnell fp8', label: 'FLUX.1 Schnell fp8', group: 'image', costLabel: '0 Cost • Free' },
+      { id: 'horde:Juggernaut XL', label: 'Juggernaut XL (Real)', group: 'image', costLabel: '0 Cost • Free' },
+      { id: "horde:ICBINP - I Can't Believe It's Not Photography", label: 'ICBINP Photoreal', group: 'image', costLabel: '0 Cost • Free' },
+      { id: 'horde:AlbedoBase XL (SDXL)', label: 'AlbedoBase XL', group: 'image', costLabel: '0 Cost • Free' },
+    ],
+  },
+];
+
+export function getModelCompanies(): CompanyTierGroup[] {
+  const customApis = getCustomApis().filter((a) => a.enabled);
+  if (customApis.length === 0) return STATIC_MODEL_COMPANIES;
+
+  const customGroup: CompanyTierGroup = {
+    companyId: 'custom',
+    companyName: 'Custom Plug-in APIs',
+    limitBadge: `${customApis.length} Active`,
+    kind: 'Custom API',
+    models: customApis.map((api) => ({
+      id: `custom:${api.kind}:${api.id}`,
+      label: `${api.name} (${api.modelId})`,
+      group: api.kind === 'image' ? 'image' : 'chat',
+      costLabel: api.dailyLimitLabel || 'Custom Key',
+    })),
+  };
+
+  return [...STATIC_MODEL_COMPANIES, customGroup];
+}
 
 export function isImageModelId(id: string): boolean {
-  return UNIFIED_MODELS.some((m) => m.id === id && m.group === 'image');
+  if (id.startsWith('custom:image:')) return true;
+  return STATIC_MODEL_COMPANIES.some((c) => c.models.some((m) => m.id === id && m.group === 'image'));
 }
+
+export function getModelDisplayLabel(id: string): string {
+  if (id === 'auto') return 'Auto (Smart Router)';
+  for (const company of getModelCompanies()) {
+    const found = company.models.find((m) => m.id === id);
+    if (found) return `${company.companyName} • ${found.label}`;
+  }
+  return id;
+}
+
+// Backward-compatible flat lists for WhiskStudio & SettingsModal
+export const CHAT_MODELS = [
+  { id: 'auto', label: '✨ Auto (Smart Router)' },
+  ...STATIC_MODEL_COMPANIES.flatMap((c) =>
+    c.models
+      .filter((m) => m.group === 'chat')
+      .map((m) => ({ id: m.id, label: `${c.companyName} • ${m.label} (${m.costLabel})` }))
+  ),
+];
+
+export const IMAGE_MODELS = [
+  { id: 'auto', label: '✨ Auto (Smart Fallback • All Companies)' },
+  ...STATIC_MODEL_COMPANIES.flatMap((c) =>
+    c.models
+      .filter((m) => m.group === 'image')
+      .map((m) => ({ id: m.id, label: `${c.companyName} • ${m.label} (${m.costLabel})` }))
+  ),
+];
+
+export const UNIFIED_MODELS = [
+  { id: 'auto', label: '✨ Auto (Text, Image & Fallback)', group: 'auto' as const },
+  ...STATIC_MODEL_COMPANIES.flatMap((c) =>
+    c.models.map((m) => ({
+      id: m.id,
+      label: `${c.companyName} • ${m.label} (${m.costLabel})`,
+      group: m.group,
+    }))
+  ),
+];
 
 export const FLOW_MODELS = [
   { id: 'auto', label: '✨ Auto (Omni → Flow Motion)' },
@@ -201,7 +319,7 @@ export const isBackendConfigured = true;
 
 async function callSecureBackend<T>(
   action: string,
-  payload: unknown,
+  payload: Record<string, unknown>,
   signal?: AbortSignal,
   personalApiKey?: string
 ): Promise<T> {
@@ -210,12 +328,15 @@ async function callSecureBackend<T>(
   if (token) headers.Authorization = `Bearer ${token}`;
   if (personalApiKey?.trim()) headers['X-Gemini-Key'] = personalApiKey.trim();
 
+  const customApis = getCustomApis().filter((a) => a.enabled);
+  const fullPayload = customApis.length > 0 ? { ...payload, customApis } : payload;
+
   let res: Response;
   try {
     res = await fetch(RESOLVED_API_ENDPOINT, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ action, payload }),
+      body: JSON.stringify({ action, payload: fullPayload }),
       signal,
     });
   } catch (err) {
@@ -235,6 +356,48 @@ async function callSecureBackend<T>(
     throw new Error(String(data.error || `Server error (${res.status}).`));
   }
   return data as T;
+}
+
+async function resolveHordeIfPending(
+  res: {
+    status?: string;
+    hordeId?: string;
+    text?: string;
+    images?: ImageAttachment[];
+    seed?: number;
+    modelUsed?: string;
+  },
+  signal?: AbortSignal,
+  personalApiKey?: string
+): Promise<{ text: string; images: ImageAttachment[]; seed?: number; modelUsed?: string }> {
+  if (res.status !== 'pending_horde' || !res.hordeId) {
+    return {
+      text: res.text || 'Generated image:',
+      images: res.images || [],
+      seed: res.seed,
+      modelUsed: res.modelUsed,
+    };
+  }
+
+  for (let i = 0; i < 20; i++) {
+    if (signal?.aborted) throw new Error('Generation stopped.');
+    await new Promise((r) => setTimeout(r, 3000));
+    const poll = await callSecureBackend<{
+      status: 'processing' | 'completed';
+      image?: ImageAttachment;
+      modelUsed?: string;
+    }>('hordeStatus', { hordeId: res.hordeId, modelUsed: res.modelUsed }, signal, personalApiKey);
+
+    if (poll.status === 'completed' && poll.image) {
+      return {
+        text: `Generated with **${poll.modelUsed || res.modelUsed || 'AI Horde'}**`,
+        images: [poll.image],
+        seed: res.seed,
+        modelUsed: poll.modelUsed || res.modelUsed,
+      };
+    }
+  }
+  throw new Error('AI Horde queue timed out. Please try again.');
 }
 
 function getDirectClient(apiKey: string) {
@@ -283,7 +446,6 @@ export async function streamGeminiChat(params: {
   signal?: AbortSignal;
   onChunk: (fullText: string) => void;
 }): Promise<{ text: string; images?: ImageAttachment[]; seed?: number; modelUsed?: string }> {
-  // Send ONLY text from past history (prevents 4.5MB Vercel payload limit / "Failed to fetch")
   const contents = params.history
     .filter((m) => !m.isError)
     .slice(-12)
@@ -305,6 +467,8 @@ export async function streamGeminiChat(params: {
 
   try {
     const res = await callSecureBackend<{
+      status?: string;
+      hordeId?: string;
       text: string;
       images?: ImageAttachment[];
       seed?: number;
@@ -326,6 +490,12 @@ export async function streamGeminiChat(params: {
       params.signal,
       params.apiKey
     );
+
+    if (res.status === 'pending_horde') {
+      params.onChunk('Generating via AI Horde free community queue...');
+      return await resolveHordeIfPending(res, params.signal, params.apiKey);
+    }
+
     params.onChunk(res.text);
     return res;
   } catch (err) {
@@ -366,7 +536,9 @@ export async function generateChatImage(params: {
   parts.push({ text: params.prompt });
 
   try {
-    return await callSecureBackend<{
+    const res = await callSecureBackend<{
+      status?: string;
+      hordeId?: string;
       text: string;
       images: ImageAttachment[];
       seed?: number;
@@ -387,6 +559,7 @@ export async function generateChatImage(params: {
       params.signal,
       params.apiKey
     );
+    return await resolveHordeIfPending(res, params.signal, params.apiKey);
   } catch (err) {
     if (!params.apiKey.trim()) throw err;
     const ai = getDirectClient(params.apiKey);
@@ -477,7 +650,9 @@ export async function generateWhiskComposition(params: {
 
   let result: { text: string; images: ImageAttachment[]; seed?: number; modelUsed?: string };
   try {
-    result = await callSecureBackend<{
+    const rawRes = await callSecureBackend<{
+      status?: string;
+      hordeId?: string;
       text: string;
       images: ImageAttachment[];
       seed?: number;
@@ -499,6 +674,7 @@ export async function generateWhiskComposition(params: {
       undefined,
       params.apiKey
     );
+    result = await resolveHordeIfPending(rawRes, undefined, params.apiKey);
   } catch (err) {
     if (!params.apiKey.trim()) throw err;
     const ai = getDirectClient(params.apiKey);
