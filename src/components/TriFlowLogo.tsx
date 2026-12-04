@@ -5,28 +5,58 @@ export function TriFlowLogo({ className = 'w-8 h-8' }: { className?: string }) {
   return (
     <svg viewBox="0 0 120 120" fill="none" className={className} aria-hidden="true">
       <defs>
-        <linearGradient id={`tf-main-${uid}`} x1="12" y1="12" x2="108" y2="108" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#4285F4" />
-          <stop offset="50%" stopColor="#A855F7" />
-          <stop offset="100%" stopColor="#00D2B8" />
+        <linearGradient id={`tf-bg-${uid}`} x1="8" y1="6" x2="112" y2="114" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#13192B" />
+          <stop offset="100%" stopColor="#070910" />
         </linearGradient>
-        <linearGradient id={`tf-wave-${uid}`} x1="20" y1="88" x2="100" y2="70" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#00D2B8" />
-          <stop offset="100%" stopColor="#4285F4" />
+        <linearGradient id={`tf-prism-${uid}`} x1="16" y1="14" x2="104" y2="106" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#38BDF8" />
+          <stop offset="48%" stopColor="#A855F7" />
+          <stop offset="100%" stopColor="#2DD4BF" />
         </linearGradient>
+        <linearGradient id={`tf-flow-${uid}`} x1="20" y1="88" x2="100" y2="74" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#2DD4BF" />
+          <stop offset="55%" stopColor="#38BDF8" />
+          <stop offset="100%" stopColor="#818CF8" />
+        </linearGradient>
+        <radialGradient id={`tf-glow-${uid}`} cx="50%" cy="45%" r="50%">
+          <stop offset="0%" stopColor="#A855F7" stopOpacity="0.32" />
+          <stop offset="100%" stopColor="#070910" stopOpacity="0" />
+        </radialGradient>
       </defs>
-      <rect x="6" y="6" width="108" height="108" rx="28" fill="#0E111A" stroke={`url(#tf-main-${uid})`} strokeWidth="4" />
-      <rect x="24" y="24" width="44" height="44" rx="12" stroke="#A855F7" strokeOpacity="0.85" strokeWidth="4.5" transform="rotate(-8 46 46)" />
-      <path
-        d="M64 20C65.2 41 69 44.8 90 46C69 47.2 65.2 51 64 72C62.8 51 59 47.2 38 46C59 44.8 62.8 41 64 20Z"
-        fill={`url(#tf-main-${uid})`}
+
+      {/* Outer Luxury Squircle */}
+      <rect x="4" y="4" width="112" height="112" rx="30" fill={`url(#tf-bg-${uid})`} stroke={`url(#tf-prism-${uid})`} strokeWidth="3.5" />
+      <circle cx="60" cy="54" r="44" fill={`url(#tf-glow-${uid})`} />
+
+      {/* Whisk Prism Frame */}
+      <rect
+        x="24"
+        y="24"
+        width="45"
+        height="45"
+        rx="13"
+        stroke="#C084FC"
+        strokeOpacity="0.78"
+        strokeWidth="4"
+        transform="rotate(-10 46.5 46.5)"
       />
+
+      {/* Gemini 4-Point Star */}
       <path
-        d="M22 86C42 70 58 100 78 82C87 74 94 76 99 81"
-        stroke={`url(#tf-wave-${uid})`}
+        d="M66 18C67.4 40.5 71.8 45 94 46.5C71.8 48 67.4 52.5 66 75C64.6 52.5 60.2 48 38 46.5C60.2 45 64.6 40.5 66 18Z"
+        fill={`url(#tf-prism-${uid})`}
+      />
+      <circle cx="66" cy="46.5" r="4.2" fill="#FFFFFF" fillOpacity="0.88" />
+
+      {/* Flow Kinetic Wave */}
+      <path
+        d="M22 86C41 69 57 99 77 81C87 72 94 75 99 80"
+        stroke={`url(#tf-flow-${uid})`}
         strokeWidth="6.5"
         strokeLinecap="round"
       />
+      <circle cx="99" cy="80" r="3.5" fill="#2DD4BF" />
     </svg>
   );
-          }
+}
