@@ -3,7 +3,8 @@ import { User } from 'firebase/auth';
 import {
   Send, ImagePlus, Sparkles, Download, Layers, X, Wand2, Pencil, Copy, Check,
   RotateCcw, Volume2, Mic, Square, Lock, Unlock, Dices, SlidersHorizontal,
-  FileText, ZoomIn, Film, LayoutGrid, ChevronDown, UserCheck, Shirt, Globe,
+  FileText, ZoomIn, Film, LayoutGrid, ChevronDown, ChevronRight, UserCheck,
+  Shirt, Globe, BookOpen,
 } from 'lucide-react';
 import {
   AspectRatio, ChatMessage, ChatSession, CustomGem, IdentityLockMode,
@@ -11,9 +12,9 @@ import {
 } from '../types';
 import {
   ASPECT_RATIOS, BODY_BUILDS, CAMERA_BODIES, CAMERA_PRESETS, COLOR_GRADES,
-  enhancePromptWithGemini, generateChatImage, GUIDANCE_LEVELS,
-  IDENTITY_LOCK_MODES, isImageModelId, LIGHTING_PRESETS, REALISM_MODES,
-  RESOLUTION_TIERS, SHOT_FRAMINGS, SKIN_TONES, streamGeminiChat, UNIFIED_MODELS,
+  enhancePromptWithGemini, generateChatImage, getModelCompanies, getModelDisplayLabel,
+  GUIDANCE_LEVELS, IDENTITY_LOCK_MODES, isImageModelId, LIGHTING_PRESETS,
+  REALISM_MODES, RESOLUTION_TIERS, SHOT_FRAMINGS, SKIN_TONES, streamGeminiChat,
 } from '../services/gemini';
 import { downloadImage, fileToOptimizedAttachment } from '../utils/image';
 import { FormattedMessage } from './FormattedMessage';
@@ -57,6 +58,13 @@ const STARTER_PROMPTS = [
   { title: 'Code & Logic', prompt: 'Write a clean modern React search filter component with TypeScript.', imageMode: false },
 ];
 
+const PRO_TEMPLATES = [
+  { label: 'Formal Suit Portrait', prompt: 'Wearing a sharp tailored dark navy suit and white shirt, confident natural posture, soft daylight', isImg: true },
+  { label: 'Street Candid Shot', prompt: 'Candid full body shot walking casually on a sunlit city street wearing casual jacket and jeans', isImg: true },
+  { label: 'Bangla → English Fix', prompt: 'নিচের বাংলা লেখাটি প্রফেশনাল ও ন্যাচারাল ইংরেজিতে অনুবাদ করো: ', isImg: false },
+  { label: 'Code Debugger', prompt: 'Review and fix bugs in this code cleanly: ', isImg: false },
+];
+
 export function ChatView({
   user, apiKey, chatModel, imageModel, resolutionTier, aspectRatio,
   realismMode, cameraPreset, seedInput, lockSeed,
@@ -83,6 +91,8 @@ export function ChatView({
 
   const [isImageGenMode, setIsImageGenMode] = useState(false);
   const [topMenuOpen, setTopMenuOpen] = useState(false);
+  const [expandedCompany, setExpandedCompany] = useState<string | null>('cloudflare');
+  const [templatesOpen, setTemplatesOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
   const [variations, setVariations] = useState<1 | 2>(1);
   const [isSending, setIsSending] = useState(false);
@@ -109,7 +119,8 @@ export function ChatView({
   const firstName = user?.displayName?.split(' ')[0] || 'Creator';
 
   const currentUnifiedModel = isImageGenMode ? imageModel : chatModel;
-  const currentModelObj = UNIFIED_MODELS.find((m) => m.id === currentUnifiedModel) || UNIFIED_MODELS[0];
+  const currentModelLabel = getModelDisplayLabel(currentUnifiedModel);
+  const companies = getModelCompanies();
 
   const adjustHeight = (el: HTMLTextAreaElement | null, maxPx: number) => {
     if (!el) return;
@@ -156,13 +167,13 @@ export function ChatView({
       onChangeChatModel(modelId);
       setIsImageGenMode(false);
     }
+    setTopMenuOpen(false);
   };
 
   const handleAttach = async (e: React.ChangeEvent<HTMLInputElement>, target: 'main' | 'edit' | 'lockPerson' | 'poseDress') => {
     const files = Array.from(e.target.files || []);
     e.target.value = '';
     if (!files.length) return;
-    // Max 504px ensures <=512px strict compliance for Cloudflare FLUX.2 Dev & Klein
     const converted = await Promise.all(files.map((f) => fileToOptimizedAttachment(f, 504)));
     if (target === 'edit') {
       setEditDraftImages((prev) => [...prev, ...converted]);
@@ -335,6 +346,7 @@ export function ChatView({
     if (!overridePrompt) setInput('');
     setAttachments([]);
     setToolsOpen(false);
+    setTemplatesOpen(false);
 
     await executePrompt({
       historyPrefix: messages,
@@ -418,55 +430,107 @@ export function ChatView({
 
   return (
     <div className="flex-1 flex flex-col min-h-0">
-      {/* CLEAN SINGLE HIDDEN ICON MENU FOR MODELS + WHISK + FLOW */}
+      {/* SINGLE HIDDEN TOP MENU ICON (TIERED COMPANY MODELS + WHISK + FLOW + TEMPLATES) */}
       <div className="px-4 sm:px-6 pt-2 pb-1 flex items-center justify-between gap-2 relative" ref={topMenuRef}>
         <button
           onClick={() => setTopMenuOpen((o) => !o)}
           className={`px-3 py-1.5 rounded-full text-xs font-medium border flex items-center gap-2 transition ${
             darkMode
-              ? 'bg-[#1E1F20] border-[#333537] hover:border-[#8AB4F8]/50 text-zinc-200'
+              ? 'bg-[#181A20] border-[#333537] hover:border-[#38BDF8]/50 text-zinc-200'
               : 'bg-zinc-100 border-zinc-200 hover:border-blue-400 text-zinc-800'
           }`}
         >
-          <LayoutGrid className="w-3.5 h-3.5 text-[#8AB4F8]" />
-          <span className="truncate max-w-[180px]">
-            {currentModelObj.id === 'auto' ? 'Auto' : currentModelObj.label.replace(/^(Chat|Image)\s*•\s*/, '')}
-          </span>
+          <LayoutGrid className="w-3.5 h-3.5 text-[#38BDF8]" />
+          <span className="truncate max-w-[190px]">{currentModelLabel}</span>
           <ChevronDown className={`w-3.5 h-3.5 opacity-70 transition-transform ${topMenuOpen ? 'rotate-180' : ''}`} />
         </button>
 
         {activeGem.id !== 'default' && (
-          <span className="px-2.5 py-1 rounded-full text-[11px] bg-[#8AB4F8]/15 text-[#8AB4F8] border border-[#8AB4F8]/30">
+          <span className="px-2.5 py-1 rounded-full text-[11px] bg-[#38BDF8]/15 text-[#38BDF8] border border-[#38BDF8]/30">
             {activeGem.name}
           </span>
         )}
 
         {topMenuOpen && (
           <div
-            className={`absolute left-4 sm:left-6 top-11 z-40 w-80 max-w-[calc(100vw-2rem)] rounded-2xl border p-3 shadow-2xl space-y-3 ${
-              darkMode ? 'bg-[#1E1F20] border-[#333537] text-zinc-200' : 'bg-white border-zinc-200 text-zinc-900'
+            className={`absolute left-4 sm:left-6 top-11 z-40 w-[340px] max-w-[calc(100vw-2rem)] rounded-2xl border p-3 shadow-2xl space-y-2.5 max-h-[75vh] overflow-y-auto ${
+              darkMode ? 'triflow-glass border-[#333537] text-zinc-200' : 'bg-white border-zinc-200 text-zinc-900'
             }`}
           >
+            {/* AUTO SMART ROUTER */}
+            <button
+              onClick={() => handleSelectUnifiedModel('auto')}
+              className={`w-full text-left px-3 py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-between transition ${
+                currentUnifiedModel === 'auto'
+                  ? 'bg-[#38BDF8]/20 border-[#38BDF8]/60 text-[#38BDF8]'
+                  : 'bg-[#0E0F12]/80 border-[#333537] hover:border-[#38BDF8]/40'
+              }`}
+            >
+              <span>✨ Auto (Smart All-in-One Router)</span>
+              <span className="text-[10px] opacity-80">Zero-Stop</span>
+            </button>
+
+            {/* TIERED COMPANY LIST (LOWEST LIMIT AT TOP -> UNLIMITED AT BOTTOM) */}
             <div className="space-y-1.5">
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                Unified Model List (Auto / Manual)
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 px-1">
+                Companies &amp; Models (Limit &amp; Cost)
               </div>
-              <select
-                value={currentUnifiedModel}
-                onChange={(e) => {
-                  handleSelectUnifiedModel(e.target.value);
-                  setTopMenuOpen(false);
-                }}
-                className={`w-full px-3 py-2 rounded-xl text-xs font-medium border outline-none ${
-                  darkMode ? 'bg-[#131314] border-[#333537] text-zinc-100' : 'bg-zinc-50 border-zinc-300 text-zinc-900'
-                }`}
-              >
-                {UNIFIED_MODELS.map((m) => (
-                  <option key={m.id} value={m.id}>{m.label}</option>
-                ))}
-              </select>
+
+              {companies.map((company) => {
+                const isOpen = expandedCompany === company.companyId;
+                const hasSelected = company.models.some((m) => m.id === currentUnifiedModel);
+                return (
+                  <div
+                    key={company.companyId}
+                    className={`rounded-xl border overflow-hidden ${
+                      hasSelected ? 'border-[#38BDF8]/60' : 'border-[#333537]'
+                    } ${darkMode ? 'bg-[#0E0F12]/90' : 'bg-zinc-50'}`}
+                  >
+                    <button
+                      onClick={() => setExpandedCompany(isOpen ? null : company.companyId)}
+                      className="w-full px-3 py-2 flex items-center justify-between gap-2 text-left hover:bg-white/5"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold flex items-center gap-1.5">
+                          <span>{company.companyName}</span>
+                          <span className="text-[9px] px-1.5 py-0.5 rounded bg-white/10 text-zinc-300 font-normal">
+                            {company.kind}
+                          </span>
+                        </div>
+                        <div className="text-[10px] text-amber-300/90 truncate">{company.limitBadge}</div>
+                      </div>
+                      <ChevronRight className={`w-4 h-4 text-zinc-400 shrink-0 transition-transform ${isOpen ? 'rotate-90' : ''}`} />
+                    </button>
+
+                    {isOpen && (
+                      <div className="border-t border-white/10 p-1.5 space-y-1">
+                        {company.models.map((m) => {
+                          const active = currentUnifiedModel === m.id;
+                          return (
+                            <button
+                              key={m.id}
+                              onClick={() => handleSelectUnifiedModel(m.id)}
+                              className={`w-full px-2.5 py-1.5 rounded-lg text-left text-[11px] flex items-center justify-between gap-2 transition ${
+                                active
+                                  ? 'bg-[#38BDF8]/20 text-[#38BDF8] font-semibold'
+                                  : 'hover:bg-white/10 text-zinc-300'
+                              }`}
+                            >
+                              <span className="truncate">{m.label}</span>
+                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-black/40 text-emerald-300 shrink-0">
+                                {m.costLabel}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
 
+            {/* QUICK STUDIO SWITCHERS & EXPORT */}
             <div className="pt-2 border-t border-white/10 grid grid-cols-2 gap-2">
               <button
                 onClick={() => { setTopMenuOpen(false); onSwitchToWhisk(); }}
@@ -502,19 +566,19 @@ export function ChatView({
               <div>
                 <h1 className="text-4xl sm:text-5xl font-semibold tracking-tight"><span className="gemini-gradient-text">Hello, {firstName}</span></h1>
                 <p className="text-base sm:text-lg text-zinc-400 mt-2">
-                  Pro Photography, 100% Person Lock &amp; Body/Outfit Control — all in one.
+                  All-in-One AI Studio — 7 Providers, Pro Camera &amp; 100% Person Lock.
                 </p>
               </div>
               <div className={`grid gap-3 ${isDesktopView ? 'grid-cols-4' : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'}`}>
                 {STARTER_PROMPTS.map((item) => (
-                  <button key={item.title} onClick={() => handleSend(item.prompt, item.imageMode)} className={`text-left p-4 rounded-2xl border transition flex flex-col justify-between gap-4 ${darkMode ? 'bg-[#1E1F20] border-[#333537] hover:bg-[#282A2C]' : 'bg-zinc-50 border-zinc-200 hover:bg-zinc-100'}`}>
+                  <button key={item.title} onClick={() => handleSend(item.prompt, item.imageMode)} className={`text-left p-4 rounded-2xl border transition flex flex-col justify-between gap-4 ${darkMode ? 'bg-[#181A20] border-[#333537] hover:bg-[#22252E]' : 'bg-zinc-50 border-zinc-200 hover:bg-zinc-100'}`}>
                     <span className="text-xs font-medium leading-relaxed">{item.prompt}</span>
-                    <span className="inline-flex items-center gap-1 text-[11px] text-[#8AB4F8]">
+                    <span className="inline-flex items-center gap-1 text-[11px] text-[#38BDF8]">
                       {item.imageMode ? <><Wand2 className="w-3.5 h-3.5" /> Create Real Photo</> : <><Sparkles className="w-3.5 h-3.5" /> Try prompt</>}
                     </span>
                   </button>
                 ))}
-                <button onClick={onSwitchToFlow} className={`text-left p-4 rounded-2xl border transition flex flex-col justify-between gap-4 ${darkMode ? 'bg-[#1E1F20] border-teal-500/30 hover:bg-teal-500/10' : 'bg-teal-50 border-teal-200 hover:bg-teal-100'}`}>
+                <button onClick={onSwitchToFlow} className={`text-left p-4 rounded-2xl border transition flex flex-col justify-between gap-4 ${darkMode ? 'bg-[#181A20] border-teal-500/30 hover:bg-teal-500/10' : 'bg-teal-50 border-teal-200 hover:bg-teal-100'}`}>
                   <span className="text-xs font-medium leading-relaxed">Direct AI cinema &amp; animate your images in Flow Video Studio.</span>
                   <span className="inline-flex items-center gap-1 text-[11px] text-teal-400 font-semibold"><Film className="w-3.5 h-3.5" /> Launch Flow</span>
                 </button>
@@ -528,11 +592,11 @@ export function ChatView({
                 return (
                   <div key={msg.id} className={`flex gap-3 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
                     {msg.role === 'model' && (
-                      <div className="w-8 h-8 rounded-full bg-[#1E1F20] border border-[#333537] flex items-center justify-center shrink-0 mt-1"><TriFlowLogo className="w-6 h-6" /></div>
+                      <div className="w-8 h-8 rounded-full bg-[#181A20] border border-[#333537] flex items-center justify-center shrink-0 mt-1"><TriFlowLogo className="w-6 h-6" /></div>
                     )}
                     <div className={`${isEditing ? 'w-full' : 'max-w-[88%]'} space-y-2 ${msg.role === 'user' && !isEditing ? 'items-end flex flex-col' : ''}`}>
                       {isEditing ? (
-                        <div className={`w-full rounded-3xl border p-4 space-y-3 shadow-lg ${darkMode ? 'bg-[#1E1F20] border-[#8AB4F8]' : 'bg-zinc-100 border-blue-500'}`}>
+                        <div className={`w-full rounded-3xl border p-4 space-y-3 shadow-lg ${darkMode ? 'bg-[#181A20] border-[#38BDF8]' : 'bg-zinc-100 border-blue-500'}`}>
                           {editDraftImages.length > 0 && (
                             <div className="flex flex-wrap gap-2">
                               {editDraftImages.map((img, i) => (
@@ -555,13 +619,13 @@ export function ChatView({
                             <button onClick={() => editFileRef.current?.click()} className="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs flex items-center gap-1"><ImagePlus className="w-3.5 h-3.5" /> Image</button>
                             <div className="flex items-center gap-2">
                               <button onClick={() => setEditingMsgId(null)} className="px-3.5 py-1.5 rounded-full text-xs text-zinc-400 hover:text-white">Cancel</button>
-                              <button onClick={() => submitEditedMessage(idx)} className="px-4 py-1.5 rounded-full bg-[#8AB4F8] text-zinc-950 text-xs font-semibold">Update</button>
+                              <button onClick={() => submitEditedMessage(idx)} className="px-4 py-1.5 rounded-full bg-[#38BDF8] text-zinc-950 text-xs font-semibold">Update</button>
                             </div>
                           </div>
                         </div>
                       ) : (
                         <>
-                          <div className={`rounded-3xl px-4 py-3 text-sm leading-relaxed space-y-3 ${msg.role === 'user' ? (darkMode ? 'bg-[#282A2C] text-white' : 'bg-blue-600 text-white') : msg.isError ? 'bg-red-500/10 border border-red-500/30 text-red-300' : ''}`}>
+                          <div className={`rounded-3xl px-4 py-3 text-sm leading-relaxed space-y-3 ${msg.role === 'user' ? (darkMode ? 'bg-[#22252E] text-white' : 'bg-blue-600 text-white') : msg.isError ? 'bg-red-500/10 border border-red-500/30 text-red-300' : ''}`}>
                             {msg.images && msg.images.length > 0 && (
                               <div className={`grid gap-2 ${msg.images.length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}>
                                 {msg.images.map((img, i) => (
@@ -638,14 +702,14 @@ export function ChatView({
         </div>
       </div>
 
-      {/* CLEAN GEMINI COMPOSER WITH HIDDEN PRO CAMERA & 100% PERSON LOCK DRAWER */}
+      {/* CLEAN GEMINI COMPOSER WITH HIDDEN PRO TOOLS & PROMPT LIBRARY */}
       <div className="px-4 sm:px-6 safe-bottom pt-2">
         <div className="max-w-3xl mx-auto">
           <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" multiple className="hidden" onChange={(e) => handleAttach(e, 'main')} />
           <input ref={lockedPersonRef} type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(e) => handleAttach(e, 'lockPerson')} />
           <input ref={poseDressRefInput} type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(e) => handleAttach(e, 'poseDress')} />
 
-          <div className={`rounded-3xl border p-3 transition ${darkMode ? 'bg-[#1E1F20] border-[#333537] focus-within:border-[#8AB4F8]/60' : 'bg-zinc-100 border-zinc-300 focus-within:border-blue-500'}`}>
+          <div className={`rounded-3xl border p-3 transition ${darkMode ? 'bg-[#181A20] border-[#333537] focus-within:border-[#38BDF8]/60' : 'bg-zinc-100 border-zinc-300 focus-within:border-blue-500'}`}>
             {((lockActive && (lockedPerson || poseDressRef)) || attachments.length > 0) && (
               <div className="flex flex-wrap items-center gap-2 mb-2 px-1">
                 {lockActive && lockedPerson && (
@@ -671,45 +735,63 @@ export function ChatView({
               </div>
             )}
 
+            {/* HIDDEN PROMPT TEMPLATES DRAWER */}
+            {templatesOpen && (
+              <div className="pb-2.5 mb-2 border-b border-white/10 flex flex-wrap gap-1.5">
+                {PRO_TEMPLATES.map((t) => (
+                  <button
+                    key={t.label}
+                    onClick={() => {
+                      setInput((prev) => (prev ? `${prev} ${t.prompt}` : t.prompt));
+                      if (t.isImg) setIsImageGenMode(true);
+                      setTemplatesOpen(false);
+                    }}
+                    className="px-2.5 py-1 rounded-full text-[11px] bg-[#0E0F12] border border-[#333537] hover:border-[#38BDF8] text-zinc-200"
+                  >
+                    + {t.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
             {/* HIDDEN DRAWER: 100% PERSON LOCK + BODY/SKIN + FULL PRO CAMERA + AUTO TRANSLATE */}
             {toolsOpen && (
               <div className="pb-3 mb-2.5 border-b border-white/10 space-y-2.5 max-h-[48vh] overflow-y-auto pr-1">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     onClick={() => setIsImageGenMode((v) => !v)}
-                    className={`px-3 py-1 rounded-full text-[11px] font-medium flex items-center gap-1.5 border ${isImageGenMode ? 'bg-[#8AB4F8]/20 text-[#8AB4F8] border-[#8AB4F8]/50' : 'bg-[#131314] border-[#333537] text-zinc-300'}`}
+                    className={`px-3 py-1 rounded-full text-[11px] font-medium flex items-center gap-1.5 border ${isImageGenMode ? 'bg-[#38BDF8]/20 text-[#38BDF8] border-[#38BDF8]/50' : 'bg-[#0E0F12] border-[#333537] text-zinc-300'}`}
                   >
                     <Wand2 className="w-3 h-3" /> {isImageGenMode ? 'Photo Mode: ON' : 'Photo Mode'}
                   </button>
                   <button
                     onClick={() => setAutoTranslateBangla((v) => !v)}
-                    className={`px-3 py-1 rounded-full text-[11px] font-medium flex items-center gap-1 border ${autoTranslateBangla ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40' : 'bg-[#131314] border-[#333537] text-zinc-400'}`}
+                    className={`px-3 py-1 rounded-full text-[11px] font-medium flex items-center gap-1 border ${autoTranslateBangla ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40' : 'bg-[#0E0F12] border-[#333537] text-zinc-400'}`}
                   >
                     <Globe className="w-3 h-3" /> BN→EN: {autoTranslateBangla ? 'ON' : 'OFF'}
                   </button>
                   <button
                     onClick={handleEnhanceInput}
                     disabled={enhancing || !input.trim()}
-                    className="px-3 py-1 rounded-full text-[11px] bg-[#131314] border border-purple-500/35 text-purple-300 flex items-center gap-1 disabled:opacity-40"
+                    className="px-3 py-1 rounded-full text-[11px] bg-[#0E0F12] border border-purple-500/35 text-purple-300 flex items-center gap-1 disabled:opacity-40"
                   >
                     <Sparkles className={`w-3 h-3 ${enhancing ? 'animate-spin' : ''}`} /> Enhance
                   </button>
                   <button
                     onClick={() => setVoiceLang((l) => (l === 'bn-BD' ? 'en-US' : 'bn-BD'))}
-                    className="px-2.5 py-1 rounded-full text-[11px] bg-[#131314] border border-[#333537] text-zinc-300"
+                    className="px-2.5 py-1 rounded-full text-[11px] bg-[#0E0F12] border border-[#333537] text-zinc-300"
                   >
                     Mic: {voiceLang === 'bn-BD' ? 'BN' : 'EN'}
                   </button>
                   <button
                     onClick={() => setVariations((v) => (v === 1 ? 2 : 1))}
-                    className="px-2.5 py-1 rounded-full text-[11px] bg-[#131314] border border-[#333537] text-emerald-300"
+                    className="px-2.5 py-1 rounded-full text-[11px] bg-[#0E0F12] border border-[#333537] text-emerald-300"
                   >
                     {variations}x Pic
                   </button>
                 </div>
 
-                {/* 100% Person Lock & Body/Skin Customization */}
-                <div className="rounded-2xl bg-[#131314] border border-amber-500/30 p-2.5 space-y-2">
+                <div className="rounded-2xl bg-[#0E0F12] border border-amber-500/30 p-2.5 space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[11px] font-semibold text-amber-300 flex items-center gap-1">
                       <Lock className="w-3 h-3" /> Person Lock &amp; Body/Skin
@@ -717,7 +799,7 @@ export function ChatView({
                     <select
                       value={identityLockMode}
                       onChange={(e) => setIdentityLockMode(e.target.value as IdentityLockMode)}
-                      className="px-2 py-1 rounded-lg text-[10px] bg-[#1E1F20] border border-[#333537] text-amber-200 outline-none max-w-[230px]"
+                      className="px-2 py-1 rounded-lg text-[10px] bg-[#181A20] border border-[#333537] text-amber-200 outline-none max-w-[230px]"
                     >
                       {IDENTITY_LOCK_MODES.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
                     </select>
@@ -750,7 +832,7 @@ export function ChatView({
                             setBodyBuild(val);
                             if (val !== 'original') setIdentityLockMode('face-custom-body');
                           }}
-                          className="px-2.5 py-1.5 rounded-xl text-[11px] bg-[#1E1F20] border border-[#333537] text-zinc-200 outline-none"
+                          className="px-2.5 py-1.5 rounded-xl text-[11px] bg-[#181A20] border border-[#333537] text-zinc-200 outline-none"
                         >
                           {BODY_BUILDS.map((b) => <option key={b.value} value={b.value}>{b.label}</option>)}
                         </select>
@@ -763,7 +845,7 @@ export function ChatView({
                               setIdentityLockMode('face-custom-body');
                             }
                           }}
-                          className="px-2.5 py-1.5 rounded-xl text-[11px] bg-[#1E1F20] border border-[#333537] text-zinc-200 outline-none"
+                          className="px-2.5 py-1.5 rounded-xl text-[11px] bg-[#181A20] border border-[#333537] text-zinc-200 outline-none"
                         >
                           {SKIN_TONES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
                         </select>
@@ -772,50 +854,49 @@ export function ChatView({
                   )}
                 </div>
 
-                {/* Pro Camera Controls */}
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                  <select value={shotFraming} onChange={(e) => setShotFraming(e.target.value)} className="px-2.5 py-1.5 rounded-xl text-[11px] bg-[#131314] border border-emerald-500/40 text-emerald-200 font-medium outline-none">
+                  <select value={shotFraming} onChange={(e) => setShotFraming(e.target.value)} className="px-2.5 py-1.5 rounded-xl text-[11px] bg-[#0E0F12] border border-emerald-500/40 text-emerald-200 font-medium outline-none">
                     {SHOT_FRAMINGS.map((f) => <option key={f.value} value={f.value}>{f.label}</option>)}
                   </select>
-                  <select value={realismMode} onChange={(e) => onChangeRealismMode(e.target.value as RealismStyle)} className="px-2.5 py-1.5 rounded-xl text-[11px] bg-[#131314] border border-blue-500/40 text-blue-200 outline-none">
+                  <select value={realismMode} onChange={(e) => onChangeRealismMode(e.target.value as RealismStyle)} className="px-2.5 py-1.5 rounded-xl text-[11px] bg-[#0E0F12] border border-blue-500/40 text-blue-200 outline-none">
                     {REALISM_MODES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
                   </select>
-                  <select value={cameraBody} onChange={(e) => setCameraBody(e.target.value)} className="px-2.5 py-1.5 rounded-xl text-[11px] bg-[#131314] border border-[#333537] outline-none">
+                  <select value={cameraBody} onChange={(e) => setCameraBody(e.target.value)} className="px-2.5 py-1.5 rounded-xl text-[11px] bg-[#0E0F12] border border-[#333537] outline-none">
                     {CAMERA_BODIES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
                   </select>
-                  <select value={cameraPreset} onChange={(e) => onChangeCameraPreset(e.target.value)} className="px-2.5 py-1.5 rounded-xl text-[11px] bg-[#131314] border border-[#333537] outline-none">
+                  <select value={cameraPreset} onChange={(e) => onChangeCameraPreset(e.target.value)} className="px-2.5 py-1.5 rounded-xl text-[11px] bg-[#0E0F12] border border-[#333537] outline-none">
                     {CAMERA_PRESETS.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
                   </select>
-                  <select value={lightingPreset} onChange={(e) => setLightingPreset(e.target.value)} className="px-2.5 py-1.5 rounded-xl text-[11px] bg-[#131314] border border-[#333537] outline-none">
+                  <select value={lightingPreset} onChange={(e) => setLightingPreset(e.target.value)} className="px-2.5 py-1.5 rounded-xl text-[11px] bg-[#0E0F12] border border-[#333537] outline-none">
                     {LIGHTING_PRESETS.map((l) => <option key={l.value} value={l.value}>{l.label}</option>)}
                   </select>
-                  <select value={colorGrade} onChange={(e) => setColorGrade(e.target.value)} className="px-2.5 py-1.5 rounded-xl text-[11px] bg-[#131314] border border-[#333537] outline-none">
+                  <select value={colorGrade} onChange={(e) => setColorGrade(e.target.value)} className="px-2.5 py-1.5 rounded-xl text-[11px] bg-[#0E0F12] border border-[#333537] outline-none">
                     {COLOR_GRADES.map((g) => <option key={g.value} value={g.value}>{g.label}</option>)}
                   </select>
-                  <select value={resolutionTier} onChange={(e) => onChangeResolution(e.target.value as ResolutionTier)} className="px-2.5 py-1.5 rounded-xl text-[11px] bg-[#131314] border border-purple-500/40 text-purple-200 font-semibold outline-none">
+                  <select value={resolutionTier} onChange={(e) => onChangeResolution(e.target.value as ResolutionTier)} className="px-2.5 py-1.5 rounded-xl text-[11px] bg-[#0E0F12] border border-purple-500/40 text-purple-200 font-semibold outline-none">
                     {RESOLUTION_TIERS.map((t) => <option key={t} value={t}>Quality: {t}</option>)}
                   </select>
-                  <select value={aspectRatio} onChange={(e) => onChangeAspectRatio(e.target.value as AspectRatio)} className="px-2.5 py-1.5 rounded-xl text-[11px] bg-[#131314] border border-[#333537] outline-none">
+                  <select value={aspectRatio} onChange={(e) => onChangeAspectRatio(e.target.value as AspectRatio)} className="px-2.5 py-1.5 rounded-xl text-[11px] bg-[#0E0F12] border border-[#333537] outline-none">
                     {ASPECT_RATIOS.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
                   </select>
-                  <select value={guidanceScale} onChange={(e) => setGuidanceScale(Number(e.target.value))} className="px-2.5 py-1.5 rounded-xl text-[11px] bg-[#131314] border border-[#333537] outline-none">
+                  <select value={guidanceScale} onChange={(e) => setGuidanceScale(Number(e.target.value))} className="px-2.5 py-1.5 rounded-xl text-[11px] bg-[#0E0F12] border border-[#333537] outline-none">
                     {GUIDANCE_LEVELS.map((g) => <option key={g.value} value={g.value}>Prompt: {g.label}</option>)}
                   </select>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <div className="flex items-center gap-1 bg-[#131314] border border-[#333537] rounded-xl px-2.5 py-1">
+                  <div className="flex items-center gap-1 bg-[#0E0F12] border border-[#333537] rounded-xl px-2.5 py-1">
                     <span className="text-[10px] text-zinc-400">Seed</span>
                     <input type="number" value={seedInput} onChange={(e) => onChangeSeedInput(e.target.value)} placeholder="Auto" className="w-16 bg-transparent text-[11px] outline-none" />
                     <button onClick={() => onChangeSeedInput(String(Math.floor(Math.random() * 99999999)))} className="text-zinc-400 hover:text-white"><Dices className="w-3 h-3" /></button>
-                    <button onClick={() => onChangeLockSeed(!lockSeed)} className={lockSeed ? 'text-[#8AB4F8]' : 'text-zinc-500'}>{lockSeed ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}</button>
+                    <button onClick={() => onChangeLockSeed(!lockSeed)} className={lockSeed ? 'text-[#38BDF8]' : 'text-zinc-500'}>{lockSeed ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}</button>
                   </div>
                   <input
                     type="text"
                     value={negativePrompt}
                     onChange={(e) => setNegativePrompt(e.target.value)}
                     placeholder="Negative (avoid: blur, plastic skin, extra fingers...)"
-                    className="flex-1 min-w-[180px] px-3 py-1 rounded-xl text-[11px] bg-[#131314] border border-[#333537] outline-none placeholder:text-zinc-600"
+                    className="flex-1 min-w-[180px] px-3 py-1 rounded-xl text-[11px] bg-[#0E0F12] border border-[#333537] outline-none placeholder:text-zinc-600"
                   />
                 </div>
               </div>
@@ -848,15 +929,22 @@ export function ChatView({
                   <Mic className="w-4 h-4" />
                 </button>
                 <button
+                  onClick={() => setTemplatesOpen((t) => !t)}
+                  className={`p-2 rounded-full transition ${templatesOpen ? 'bg-purple-500/20 text-purple-300' : 'hover:bg-white/10 text-zinc-400 hover:text-white'}`}
+                  title="Quick Prompt Templates"
+                >
+                  <BookOpen className="w-4 h-4" />
+                </button>
+                <button
                   onClick={() => setToolsOpen((s) => !s)}
-                  className={`p-2 rounded-full transition relative ${toolsOpen || isImageGenMode || (lockActive && lockedPerson) ? 'bg-[#8AB4F8]/20 text-[#8AB4F8]' : 'hover:bg-white/10 text-zinc-400 hover:text-white'}`}
+                  className={`p-2 rounded-full transition relative ${toolsOpen || isImageGenMode || (lockActive && lockedPerson) ? 'bg-[#38BDF8]/20 text-[#38BDF8]' : 'hover:bg-white/10 text-zinc-400 hover:text-white'}`}
                   title="Pro Camera, Person Lock & AI Tools"
                 >
                   <SlidersHorizontal className="w-4 h-4" />
                   {(isImageGenMode || (lockActive && lockedPerson)) && <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-amber-400" />}
                 </button>
                 {(isImageGenMode || (lockActive && lockedPerson)) && (
-                  <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#8AB4F8]/15 text-[#8AB4F8] font-medium">
+                  <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#38BDF8]/15 text-[#38BDF8] font-medium">
                     {lockActive && lockedPerson ? (poseDressRef ? 'Locked + Pose/Dress' : 'Person Locked') : 'Photo Mode'}
                   </span>
                 )}
@@ -865,13 +953,13 @@ export function ChatView({
               {isSending ? (
                 <button onClick={handleStop} title="Stop" className="p-2.5 rounded-full bg-red-500/20 text-red-300 border border-red-500/40"><Square className="w-4 h-4 fill-current" /></button>
               ) : (
-                <button onClick={() => handleSend()} disabled={!input.trim() && !(lockActive && lockedPerson) && attachments.length === 0} className="p-2.5 rounded-full bg-[#8AB4F8] text-zinc-950 hover:opacity-90 disabled:opacity-35"><Send className="w-4 h-4" /></button>
+                <button onClick={() => handleSend()} disabled={!input.trim() && !(lockActive && lockedPerson) && attachments.length === 0} className="p-2.5 rounded-full bg-[#38BDF8] text-zinc-950 hover:opacity-90 disabled:opacity-35"><Send className="w-4 h-4" /></button>
               )}
             </div>
           </div>
 
           <p className="text-[11px] text-center text-zinc-500 mt-2">
-            TriFlow AI (Gemini + Whisk + Flow) • Created by <span className="font-semibold text-[#8AB4F8]">NAHIM</span>
+            TriFlow AI Studio • Created by <span className="font-semibold text-[#38BDF8]">NAHIM</span>
           </p>
         </div>
       </div>
