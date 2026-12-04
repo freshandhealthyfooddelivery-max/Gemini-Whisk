@@ -292,14 +292,18 @@ function extractImageTag(text: string): string | null {
   return m ? m[1].trim() : null;
 }
 
-async function callGroqText(contents: unknown, systemInstruction?: string, preferredModel?: string) {
+async function callGroqText(contents: unknown, systemInstruction?: string, exactModel?: string) {
   const apiKey = process.env.GROQ_API_KEY?.trim();
-  if (!apiKey) return null;
+  if (!apiKey) {
+    if (exactModel) throw new Error('Missing GROQ_API_KEY in Vercel.');
+    return null;
+  }
 
   const defaults = ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b', 'openai/gpt-oss-safeguard-20b'];
-  const cleanPref = preferredModel?.replace(/^groq:/, '');
-  const candidates = cleanPref ? Array.from(new Set([cleanPref, ...defaults])) : defaults;
+  const cleanExact = exactModel?.replace(/^groq:/, '');
+  const candidates = cleanExact ? [cleanExact] : defaults;
   const messages = toOpenAIMessages(contents, systemInstruction);
+  let lastErr = '';
 
   for (const model of candidates) {
     try {
@@ -313,18 +317,22 @@ async function callGroqText(contents: unknown, systemInstruction?: string, prefe
         },
         14000
       );
-      if (!res.ok) continue;
+      if (!res.ok) {
+        lastErr = `Groq ${model} (${res.status})`;
+        continue;
+      }
       const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
       const text = data.choices?.[0]?.message?.content;
       if (text) return { text, modelUsed: `Groq (${model.split('/').pop()})` };
-    } catch {
-      // next Groq model
+    } catch (e) {
+      lastErr = e instanceof Error ? e.message : 'Groq request failed';
     }
   }
+  if (exactModel) throw new Error(lastErr || `Groq ${cleanExact} failed.`);
   return null;
 }
 
-async function callOvhText(contents: unknown, systemInstruction?: string, preferredModel?: string) {
+async function callOvhText(contents: unknown, systemInstruction?: string, exactModel?: string) {
   const apiKey = process.env.OVH_AI_API_KEY?.trim();
   const defaults = [
     'Meta-Llama-3_3-70B-Instruct',
@@ -332,9 +340,10 @@ async function callOvhText(contents: unknown, systemInstruction?: string, prefer
     'Qwen2.5-Coder-32B-Instruct',
     'DeepSeek-R1-Distill-Llama-70B',
   ];
-  const cleanPref = preferredModel?.replace(/^ovh:/, '');
-  const candidates = cleanPref ? Array.from(new Set([cleanPref, ...defaults])) : defaults;
+  const cleanExact = exactModel?.replace(/^ovh:/, '');
+  const candidates = cleanExact ? [cleanExact] : defaults;
   const messages = toOpenAIMessages(contents, systemInstruction);
+  let lastErr = '';
 
   for (const model of candidates) {
     try {
@@ -351,20 +360,27 @@ async function callOvhText(contents: unknown, systemInstruction?: string, prefer
         },
         16000
       );
-      if (!res.ok) continue;
+      if (!res.ok) {
+        lastErr = `OVHcloud ${model} (${res.status})`;
+        continue;
+      }
       const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
       const text = data.choices?.[0]?.message?.content;
       if (text) return { text, modelUsed: `OVHcloud (${model})` };
-    } catch {
-      // next OVH model
+    } catch (e) {
+      lastErr = e instanceof Error ? e.message : 'OVHcloud request failed';
     }
   }
+  if (exactModel) throw new Error(lastErr || `OVHcloud ${cleanExact} failed.`);
   return null;
 }
 
-async function callOpenRouterText(contents: unknown, systemInstruction?: string, preferredModel?: string) {
+async function callOpenRouterText(contents: unknown, systemInstruction?: string, exactModel?: string) {
   const apiKey = process.env.OPENROUTER_API_KEY?.trim();
-  if (!apiKey) return null;
+  if (!apiKey) {
+    if (exactModel) throw new Error('Missing OPENROUTER_API_KEY in Vercel.');
+    return null;
+  }
 
   const defaults = [
     'openrouter/free',
@@ -372,9 +388,10 @@ async function callOpenRouterText(contents: unknown, systemInstruction?: string,
     'nvidia/nemotron-3-super:free',
     'qwen/qwen3-coder:free',
   ];
-  const cleanPref = preferredModel?.replace(/^openrouter:/, '');
-  const candidates = cleanPref ? Array.from(new Set([cleanPref, ...defaults])) : defaults;
+  const cleanExact = exactModel?.replace(/^openrouter:/, '');
+  const candidates = cleanExact ? [cleanExact] : defaults;
   const messages = toOpenAIMessages(contents, systemInstruction);
+  let lastErr = '';
 
   for (const model of candidates) {
     try {
@@ -392,24 +409,32 @@ async function callOpenRouterText(contents: unknown, systemInstruction?: string,
         },
         16000
       );
-      if (!res.ok) continue;
+      if (!res.ok) {
+        lastErr = `OpenRouter ${model} (${res.status})`;
+        continue;
+      }
       const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
       const text = data.choices?.[0]?.message?.content;
       if (text) return { text, modelUsed: `OpenRouter (${model.split('/').pop()})` };
-    } catch {
-      // next OpenRouter model
+    } catch (e) {
+      lastErr = e instanceof Error ? e.message : 'OpenRouter request failed';
     }
   }
+  if (exactModel) throw new Error(lastErr || `OpenRouter ${cleanExact} failed.`);
   return null;
 }
 
-async function callCloudflareText(contents: unknown, systemInstruction?: string) {
+async function callCloudflareText(contents: unknown, systemInstruction?: string, exactModel?: string) {
   const accountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim();
   const apiToken = process.env.CLOUDFLARE_API_TOKEN?.trim();
-  if (!accountId || !apiToken) return null;
+  if (!accountId || !apiToken) {
+    if (exactModel) throw new Error('Missing CLOUDFLARE_ACCOUNT_ID or CLOUDFLARE_API_TOKEN in Vercel.');
+    return null;
+  }
 
-  const cfModels = ['@cf/google/gemma-4-26b-a4b-it', '@cf/meta/llama-3.3-70b-instruct-fp8-fast'];
+  const cfModels = exactModel ? [exactModel] : ['@cf/google/gemma-4-26b-a4b-it', '@cf/meta/llama-3.3-70b-instruct-fp8-fast'];
   const messages = stripImagesFromOpenAIMessages(toOpenAIMessages(contents, systemInstruction));
+  let lastErr = '';
 
   for (const model of cfModels) {
     try {
@@ -422,20 +447,24 @@ async function callCloudflareText(contents: unknown, systemInstruction?: string)
         },
         15000
       );
-      if (!res.ok) continue;
+      if (!res.ok) {
+        lastErr = `Cloudflare ${model} (${res.status})`;
+        continue;
+      }
       const data = (await res.json()) as {
         result?: { response?: string; choices?: Array<{ message?: { content?: string } }> };
       };
       const text = data.result?.response || data.result?.choices?.[0]?.message?.content;
       if (text) return { text, modelUsed: `Cloudflare (${model.split('/').pop()})` };
-    } catch {
-      // next CF model
+    } catch (e) {
+      lastErr = e instanceof Error ? e.message : 'Cloudflare chat failed';
     }
   }
+  if (exactModel) throw new Error(lastErr || `Cloudflare ${exactModel} failed.`);
   return null;
 }
 
-async function callCustomTextApi(api: CustomApiPayload, contents: unknown, systemInstruction?: string) {
+async function callCustomTextApi(api: CustomApiPayload, contents: unknown, systemInstruction?: string, strict = false) {
   try {
     const messages = stripImagesFromOpenAIMessages(toOpenAIMessages(contents, systemInstruction));
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -450,7 +479,10 @@ async function callCustomTextApi(api: CustomApiPayload, contents: unknown, syste
       },
       16000
     );
-    if (!res.ok) return null;
+    if (!res.ok) {
+      if (strict) throw new Error(`Custom ${api.name} (${res.status})`);
+      return null;
+    }
     const data = (await res.json()) as {
       choices?: Array<{ message?: { content?: string } }>;
       text?: string;
@@ -458,8 +490,9 @@ async function callCustomTextApi(api: CustomApiPayload, contents: unknown, syste
     };
     const text = data.choices?.[0]?.message?.content || data.text || data.response;
     if (text) return { text, modelUsed: `Custom (${api.name})` };
-  } catch {
-    // ignore
+    if (strict) throw new Error(`Custom ${api.name}: empty response`);
+  } catch (e) {
+    if (strict) throw e instanceof Error ? e : new Error(`Custom ${api.name} failed`);
   }
   return null;
 }
@@ -471,38 +504,56 @@ async function generateTextWithFallback(
   systemInstruction?: string,
   customApis: CustomApiPayload[] = []
 ): Promise<{ text: string; modelUsed: string }> {
-  const geminiChain = ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'];
   const choice = primaryModel || 'auto';
 
-  if (choice.startsWith('custom:text:')) {
-    const id = choice.replace('custom:text:', '');
-    const custom = customApis.find((a) => a.id === id && a.kind === 'text');
-    if (custom) {
-      const c = await callCustomTextApi(custom, contents, systemInstruction);
+  // STRICT MANUAL MODE: when user picks a specific model, run ONLY that exact model!
+  if (choice !== 'auto') {
+    if (choice.startsWith('custom:text:')) {
+      const id = choice.replace('custom:text:', '');
+      const custom = customApis.find((a) => a.id === id && a.kind === 'text');
+      if (!custom) throw new Error('Selected custom API was not found or disabled.');
+      const c = await callCustomTextApi(custom, contents, systemInstruction, true);
       if (c) return c;
+      throw new Error(`Custom API (${custom.name}) failed.`);
     }
-  } else if (choice.startsWith('openrouter:')) {
-    const o = await callOpenRouterText(contents, systemInstruction, choice);
-    if (o) return o;
-  } else if (choice.startsWith('ovh:')) {
-    const v = await callOvhText(contents, systemInstruction, choice);
-    if (v) return v;
-  } else if (choice.startsWith('groq:')) {
-    const g = await callGroqText(contents, systemInstruction, choice);
-    if (g) return g;
-  } else if (choice.startsWith('@cf/')) {
-    const cf = await callCloudflareText(contents, systemInstruction);
-    if (cf) return cf;
+    if (choice.startsWith('openrouter:')) {
+      const o = await callOpenRouterText(contents, systemInstruction, choice);
+      if (o) return o;
+      throw new Error(`Selected model ${choice} failed.`);
+    }
+    if (choice.startsWith('ovh:')) {
+      const v = await callOvhText(contents, systemInstruction, choice);
+      if (v) return v;
+      throw new Error(`Selected model ${choice} failed.`);
+    }
+    if (choice.startsWith('groq:')) {
+      const g = await callGroqText(contents, systemInstruction, choice);
+      if (g) return g;
+      throw new Error(`Selected model ${choice} failed.`);
+    }
+    if (choice.startsWith('@cf/')) {
+      const cf = await callCloudflareText(contents, systemInstruction, choice);
+      if (cf) return cf;
+      throw new Error(`Selected model ${choice} failed.`);
+    }
+    if (choice.startsWith('gemini-')) {
+      if (!ai) throw new Error('Missing GEMINI_API_KEY in Vercel.');
+      const response = await ai.models.generateContent({
+        model: choice,
+        contents: contents as never,
+        config: systemInstruction ? { systemInstruction } : undefined,
+      });
+      if (!response.text) throw new Error(`${choice} returned an empty response.`);
+      return { text: response.text, modelUsed: choice };
+    }
   }
 
+  // AUTO MODE: Smart Auto-Fallback across all companies
+  const geminiChain = ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'];
   let lastError: unknown;
-  if (ai) {
-    const candidates =
-      choice !== 'auto' && choice.startsWith('gemini-')
-        ? Array.from(new Set([choice, ...geminiChain]))
-        : geminiChain;
 
-    for (const model of candidates) {
+  if (ai) {
+    for (const model of geminiChain) {
       try {
         const response = await ai.models.generateContent({
           model,
@@ -510,7 +561,7 @@ async function generateTextWithFallback(
           config: systemInstruction ? { systemInstruction } : undefined,
         });
         if (response.text) {
-          return { text: response.text, modelUsed: choice === 'auto' ? `Auto → ${model}` : model };
+          return { text: response.text, modelUsed: `Auto → ${model}` };
         }
       } catch (err) {
         lastError = err;
@@ -531,7 +582,7 @@ async function generateTextWithFallback(
   if (cfRes) return { text: cfRes.text, modelUsed: `Auto → ${cfRes.modelUsed}` };
 
   for (const api of customApis.filter((a) => a.kind === 'text')) {
-    const cRes = await callCustomTextApi(api, contents, systemInstruction);
+    const cRes = await callCustomTextApi(api, contents, systemInstruction, false);
     if (cRes) return { text: cRes.text, modelUsed: `Auto → ${cRes.modelUsed}` };
   }
 
@@ -746,7 +797,6 @@ async function callAiHordeStart(params: {
   const data = (await res.json()) as { id?: string };
   if (!data.id) throw new Error('AI Horde did not return a job id.');
 
-  // Quick-poll up to ~10 seconds in case worker finishes fast
   for (let i = 0; i < 4; i++) {
     await new Promise((r) => setTimeout(r, 2500));
     const checked = await checkAiHordeStatus(data.id);
@@ -814,9 +864,7 @@ async function callCustomImageApi(api: CustomApiPayload, prompt: string, width: 
     },
     24000
   );
-  if (!res.ok) {
-    throw new Error(`Custom ${api.name} (${res.status})`);
-  }
+  if (!res.ok) throw new Error(`Custom ${api.name} (${res.status})`);
 
   const ct = res.headers.get('content-type') || '';
   if (ct.includes('application/json')) {
@@ -977,6 +1025,27 @@ async function generateHyperRealImage(
     .join('. ')
     .slice(0, 1800);
 
+  const isRefCapable = (id: string) =>
+    id.startsWith('gemini-') ||
+    id.includes('flux-2-dev') ||
+    id.includes('flux-2-klein') ||
+    id === 'pollinations:nanobanana' ||
+    id === 'pollinations:seedream' ||
+    id === 'pollinations:klein' ||
+    id === 'pollinations:kontext' ||
+    id === 'pollinations:gptimage' ||
+    id.startsWith('custom:image:');
+
+  const choice = params.modelChoice || 'auto';
+  const isManual = choice !== 'auto';
+
+  // STRICT MANUAL MODE GUARD: never switch to a different model when user manually selected one!
+  if (isManual && hasRefs && !isRefCapable(choice)) {
+    throw new Error(
+      `আপনার সিলেক্ট করা মডেল (${choice}) ছবি/Person Lock সাপোর্ট করে না। এটি চালাতে Lock OFF করুন অথবা Auto / FLUX.2 / Pollinations (+Lock) সিলেক্ট করুন।`
+    );
+  }
+
   const googleRefModels = [
     'gemini-nano-banana-2.1',
     'gemini-3-pro-image',
@@ -1018,32 +1087,19 @@ async function generateHyperRealImage(
     .filter((a) => a.kind === 'image')
     .map((a) => `custom:image:${a.id}`);
 
-  const isRefCapable = (id: string) =>
-    id.startsWith('gemini-') ||
-    id.includes('flux-2-dev') ||
-    id.includes('flux-2-klein') ||
-    id === 'pollinations:nanobanana' ||
-    id === 'pollinations:seedream' ||
-    id === 'pollinations:klein' ||
-    id === 'pollinations:kontext' ||
-    id === 'pollinations:gptimage' ||
-    id.startsWith('custom:image:');
-
-  const pipeline: string[] = [];
-  const choice = params.modelChoice || 'auto';
-  if (choice !== 'auto' && (!hasRefs || isRefCapable(choice))) {
-    pipeline.push(choice);
-  }
-  for (const m of [
-    ...googleRefModels,
-    ...cfChain,
-    ...pollinationsChain,
-    ...hordeChain,
-    ...customImgIds,
-    ...(hasRefs ? [] : ['imagen-4.0-generate-001']),
-  ]) {
-    if (!pipeline.includes(m)) pipeline.push(m);
-  }
+  // If Manual: ONLY run [choice]. If Auto: run full fallback chain!
+  const pipeline: string[] = isManual
+    ? [choice]
+    : Array.from(
+        new Set([
+          ...googleRefModels,
+          ...cfChain,
+          ...pollinationsChain,
+          ...hordeChain,
+          ...customImgIds,
+          ...(hasRefs ? [] : ['imagen-4.0-generate-001']),
+        ])
+      );
 
   let googleErrorNote = '';
   const cfErrors: string[] = [];
@@ -1054,8 +1110,12 @@ async function generateHyperRealImage(
   let skipRemainingPollinations = false;
 
   for (const modelId of pipeline) {
-    if (ai && modelId.startsWith('gemini-')) {
-      if (skipRemainingPaidGoogle && modelId !== choice) continue;
+    if (modelId.startsWith('gemini-')) {
+      if (!ai) {
+        googleErrorNote = 'Missing GEMINI_API_KEY in Vercel.';
+        continue;
+      }
+      if (!isManual && skipRemainingPaidGoogle) continue;
       try {
         const geminiParts: Part[] = [];
         if (hasRefs && params.refImages?.length) {
@@ -1096,20 +1156,25 @@ async function generateHyperRealImage(
             status: 'completed' as const,
             image: imgs[0],
             seed: usedSeed,
-            engine: choice === 'auto' ? `Auto → ${modelId}` : modelId,
+            engine: isManual ? modelId : `Auto → ${modelId}`,
           };
         }
+        googleErrorNote = `${modelId}: No image returned`;
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'failed';
-        googleErrorNote = `${modelId}: ${msg.slice(0, 90)}`;
+        googleErrorNote = `${modelId}: ${msg.slice(0, 120)}`;
         if (msg.includes('429') || msg.includes('quota') || msg.includes('RESOURCE_EXHAUSTED')) {
           skipRemainingPaidGoogle = true;
         }
       }
     }
 
-    if (ai && modelId.startsWith('imagen-') && !hasRefs) {
-      if (skipRemainingPaidGoogle && modelId !== choice) continue;
+    if (modelId.startsWith('imagen-') && !hasRefs) {
+      if (!ai) {
+        googleErrorNote = 'Missing GEMINI_API_KEY in Vercel.';
+        continue;
+      }
+      if (!isManual && skipRemainingPaidGoogle) continue;
       try {
         const imgRes = await ai.models.generateImages({
           model: modelId,
@@ -1122,16 +1187,16 @@ async function generateHyperRealImage(
             status: 'completed' as const,
             image: { mimeType: 'image/png', data: b64, previewUrl: `data:image/png;base64,${b64}` },
             seed: usedSeed,
-            engine: choice === 'auto' ? `Auto → ${modelId}` : modelId,
+            engine: isManual ? modelId : `Auto → ${modelId}`,
           };
         }
       } catch (err) {
-        googleErrorNote = `${modelId}: ${err instanceof Error ? err.message.slice(0, 90) : 'failed'}`;
+        googleErrorNote = `${modelId}: ${err instanceof Error ? err.message.slice(0, 120) : 'failed'}`;
       }
     }
 
     if (modelId.startsWith('@cf/')) {
-      if (skipRemainingCloudflare) continue;
+      if (!isManual && skipRemainingCloudflare) continue;
       try {
         const cfImg = await callCloudflareImage({
           model: modelId,
@@ -1147,7 +1212,7 @@ async function generateHyperRealImage(
           status: 'completed' as const,
           image: cfImg,
           seed: usedSeed,
-          engine: choice === 'auto' ? `Auto → Cloudflare ${shortName}` : `Cloudflare ${shortName}`,
+          engine: isManual ? `Cloudflare ${shortName}` : `Auto → Cloudflare ${shortName}`,
         };
       } catch (err) {
         const msg = err instanceof Error ? err.message : `${modelId} failed`;
@@ -1159,7 +1224,7 @@ async function generateHyperRealImage(
     }
 
     if (modelId.startsWith('pollinations:')) {
-      if (skipRemainingPollinations) continue;
+      if (!isManual && skipRemainingPollinations) continue;
       try {
         const polliImg = await callPollinationsImage({
           model: modelId,
@@ -1174,7 +1239,7 @@ async function generateHyperRealImage(
           status: 'completed' as const,
           image: polliImg,
           seed: usedSeed,
-          engine: choice === 'auto' ? `Auto → Pollinations ${shortName}` : `Pollinations ${shortName}`,
+          engine: isManual ? `Pollinations ${shortName}` : `Auto → Pollinations ${shortName}`,
         };
       } catch (err) {
         const msg = err instanceof Error ? err.message : `${modelId} failed`;
@@ -1195,7 +1260,7 @@ async function generateHyperRealImage(
           seed: usedSeed,
         });
         const shortName = modelId.replace('horde:', '');
-        const label = choice === 'auto' ? `Auto → AI Horde (${shortName})` : `AI Horde (${shortName})`;
+        const label = isManual ? `AI Horde (${shortName})` : `Auto → AI Horde (${shortName})`;
         if (hordeRes.status === 'completed') {
           return {
             status: 'completed' as const,
@@ -1218,20 +1283,27 @@ async function generateHyperRealImage(
     if (modelId.startsWith('custom:image:')) {
       const id = modelId.replace('custom:image:', '');
       const custom = (params.customApis || []).find((a) => a.id === id && a.kind === 'image');
-      if (custom) {
-        try {
-          const cImg = await callCustomImageApi(custom, finalPrompt, width, height);
-          return {
-            status: 'completed' as const,
-            image: cImg,
-            seed: usedSeed,
-            engine: choice === 'auto' ? `Auto → ${custom.name}` : custom.name,
-          };
-        } catch (err) {
-          hordeErrors.push(err instanceof Error ? err.message : `${custom.name} failed`);
-        }
+      if (!custom) {
+        hordeErrors.push('Custom image API not found or disabled.');
+        continue;
+      }
+      try {
+        const cImg = await callCustomImageApi(custom, finalPrompt, width, height);
+        return {
+          status: 'completed' as const,
+          image: cImg,
+          seed: usedSeed,
+          engine: isManual ? custom.name : `Auto → ${custom.name}`,
+        };
+      } catch (err) {
+        hordeErrors.push(err instanceof Error ? err.message : `${custom.name} failed`);
       }
     }
+  }
+
+  if (isManual) {
+    const reason = googleErrorNote || cfErrors[0] || polliErrors[0] || hordeErrors[0] || 'Unavailable';
+    throw new Error(`ম্যানুয়াল মডেল (${choice}) কাজ করেনি: ${reason} — চাইলে অন্য মডেল বা ✨ Auto সিলেক্ট করুন।`);
   }
 
   throw new Error(
@@ -1529,63 +1601,71 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const fullVideoPrompt =
         `${lockText} ${prompt}. ${camText} Natural real-world physics, human realism and authentic lighting, ${aspectRatio} aspect ratio, ${durationSec} seconds.`.trim();
 
-      if (ai && geminiKey && (modelChoice === 'auto' || modelChoice === 'gemini-omni-1.2-flash')) {
-        try {
-          const inputItems: unknown =
-            refImages.length > 0
-              ? [
-                  { type: 'text', text: fullVideoPrompt },
-                  ...refImages.slice(0, 6).map((img) => ({
-                    type: 'image',
-                    data: img.data,
-                    mime_type: img.mimeType,
-                  })),
-                ]
-              : fullVideoPrompt;
+      if (modelChoice === 'auto' || modelChoice === 'gemini-omni-1.2-flash') {
+        if (ai && geminiKey) {
+          try {
+            const inputItems: unknown =
+              refImages.length > 0
+                ? [
+                    { type: 'text', text: fullVideoPrompt },
+                    ...refImages.slice(0, 6).map((img) => ({
+                      type: 'image',
+                      data: img.data,
+                      mime_type: img.mimeType,
+                    })),
+                  ]
+                : fullVideoPrompt;
 
-          const body: Record<string, unknown> = {
-            model: 'gemini-omni-1.2-flash',
-            input: inputItems,
-            background: true,
-          };
-          if (previousInteractionId) body.previous_interaction_id = previousInteractionId;
+            const body: Record<string, unknown> = {
+              model: 'gemini-omni-1.2-flash',
+              input: inputItems,
+              background: true,
+            };
+            if (previousInteractionId) body.previous_interaction_id = previousInteractionId;
 
-          const omniRes = await fetchWithTimeout(
-            'https://generativelanguage.googleapis.com/v1beta/interactions',
-            {
-              method: 'POST',
-              headers: { 'x-goog-api-key': geminiKey, 'Content-Type': 'application/json' },
-              body: JSON.stringify(body),
-            },
-            15000
-          );
+            const omniRes = await fetchWithTimeout(
+              'https://generativelanguage.googleapis.com/v1beta/interactions',
+              {
+                method: 'POST',
+                headers: { 'x-goog-api-key': geminiKey, 'Content-Type': 'application/json' },
+                body: JSON.stringify(body),
+              },
+              15000
+            );
 
-          if (omniRes.ok) {
-            const data = (await omniRes.json()) as Record<string, unknown>;
-            if (data.status === 'completed') {
-              const vid = extractVideoFromInteraction(data, geminiKey);
-              if (vid && 'data' in vid && vid.data) {
+            if (omniRes.ok) {
+              const data = (await omniRes.json()) as Record<string, unknown>;
+              if (data.status === 'completed') {
+                const vid = extractVideoFromInteraction(data, geminiKey);
+                if (vid && 'data' in vid && vid.data) {
+                  return res.status(200).json({
+                    status: 'completed',
+                    mode: 'video',
+                    videoBase64: vid.data,
+                    mimeType: vid.mimeType,
+                    interactionId: data.id,
+                    engineUsed: 'Google Gemini Omni 1.2 Flash',
+                  });
+                }
+              }
+              if (data.id) {
                 return res.status(200).json({
-                  status: 'completed',
-                  mode: 'video',
-                  videoBase64: vid.data,
-                  mimeType: vid.mimeType,
+                  status: 'processing',
+                  mode: 'omni-async',
                   interactionId: data.id,
                   engineUsed: 'Google Gemini Omni 1.2 Flash',
                 });
               }
+            } else if (modelChoice === 'gemini-omni-1.2-flash') {
+              throw new Error(`Gemini Omni 1.2 Flash (${omniRes.status}) — Paid Tier required. Switch Flow model to Auto or Flow Motion Storyboard.`);
             }
-            if (data.id) {
-              return res.status(200).json({
-                status: 'processing',
-                mode: 'omni-async',
-                interactionId: data.id,
-                engineUsed: 'Google Gemini Omni 1.2 Flash',
-              });
+          } catch (err) {
+            if (modelChoice === 'gemini-omni-1.2-flash') {
+              throw err instanceof Error ? err : new Error('Gemini Omni 1.2 Flash failed.');
             }
           }
-        } catch {
-          // Fallback to Flow Motion Storyboard
+        } else if (modelChoice === 'gemini-omni-1.2-flash') {
+          throw new Error('Missing GEMINI_API_KEY for Gemini Omni 1.2 Flash.');
         }
       }
 
@@ -1600,7 +1680,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         framePrompts.map((fp, idx) =>
           generateHyperRealImage(ai, {
             prompt: fp,
-            modelChoice: refImages.length > 0 && identityLockMode !== 'off' ? 'auto' : 'pollinations:flux',
+            modelChoice: 'auto',
             aspectRatio,
             resolutionTier: 'FHD',
             realismMode: 'candid',
