@@ -92,7 +92,6 @@ export function ChatView({
   const [attachments, setAttachments] = useState<ImageAttachment[]>([]);
   const [lockedPerson, setLockedPerson] = useState<ImageAttachment | null>(null);
   const [poseDressRef, setPoseDressRef] = useState<ImageAttachment | null>(null);
-  // Default Lock OFF so normal images NEVER auto-lock!
   const [identityLockMode, setIdentityLockMode] = useState<IdentityLockMode>('off');
 
   const [cameraBody, setCameraBody] = useState('auto');
@@ -139,7 +138,6 @@ export function ChatView({
   const currentModelLabel = getModelDisplayLabel(currentUnifiedModel);
   const companies = getModelCompanies();
 
-  // Clear temporary locks & attachments when starting a New Chat or switching sessions
   useEffect(() => {
     const nextId = session?.id ?? null;
     if (prevSessionIdRef.current !== null && nextId !== prevSessionIdRef.current) {
@@ -294,8 +292,6 @@ export function ChatView({
     setIsSending(true);
 
     const proCamera = buildProCamera(params.hasPoseDress, params.lockThisTurn);
-
-    // CRITICAL FIX: ONLY reuse seedInput if lockSeed is explicitly ON! Otherwise always fresh random!
     const activeSeed =
       lockSeed && seedInput.trim() !== '' && !Number.isNaN(Number(seedInput))
         ? Number(seedInput)
@@ -470,7 +466,6 @@ export function ChatView({
 
   return (
     <div className="flex-1 flex flex-col min-h-0">
-      {/* SINGLE HIDDEN TOP MENU ICON (TIERED COMPANY MODELS + WHISK + FLOW + EXPORT) */}
       <div className="px-4 sm:px-6 pt-2.5 pb-1 flex items-center justify-between gap-2 relative" ref={topMenuRef}>
         <button
           onClick={() => setTopMenuOpen((o) => !o)}
@@ -595,7 +590,6 @@ export function ChatView({
         )}
       </div>
 
-      {/* CHAT FEED OR CENTERPIECE HERO */}
       <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4">
         <div className="max-w-3xl mx-auto">
           {messages.length === 0 ? (
@@ -796,7 +790,6 @@ export function ChatView({
         </div>
       </div>
 
-      {/* FLOATING OBSIDIAN PRISM GLASS COMPOSER */}
       <div className="px-4 sm:px-6 safe-bottom pt-2">
         <div className="max-w-3xl mx-auto">
           <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" multiple className="hidden" onChange={(e) => handleAttach(e, 'main')} />
@@ -1013,4 +1006,66 @@ export function ChatView({
               rows={1}
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shift
+              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSend(); } }}
+              placeholder={
+                lockActive && lockedPerson
+                  ? 'Describe new outfit, accessories, pose, body language or scene...'
+                  : isImageGenMode
+                  ? 'Describe the real photo you want...'
+                  : 'Ask TriFlow AI...'
+              }
+              className="w-full bg-transparent px-2 py-1.5 text-sm leading-relaxed outline-none resize-none overflow-y-auto placeholder:text-zinc-500 max-h-[220px]"
+            />
+
+            <div className="flex items-center justify-between gap-2 pt-2">
+              <div className="flex items-center gap-1">
+                <button onClick={() => fileRef.current?.click()} className="p-2 rounded-full hover:bg-white/10 text-zinc-400 hover:text-white" title="Attach image">
+                  <ImagePlus className="w-4 h-4" />
+                </button>
+                <button onClick={handleVoiceInput} className={`p-2 rounded-full transition ${listening ? 'bg-red-500/20 text-red-400 animate-pulse' : 'hover:bg-white/10 text-zinc-400 hover:text-white'}`} title="Voice input">
+                  <Mic className="w-4 h-4" />
+                </button>
+                <button
+                  onClick={() => setTemplatesOpen((t) => !t)}
+                  className={`p-2 rounded-full transition ${templatesOpen ? 'bg-purple-500/20 text-purple-300' : 'hover:bg-white/10 text-zinc-400 hover:text-white'}`}
+                  title="Quick Prompt Templates"
+                >
+                  <BookOpen className="w-4 h-4" />
+                </button>
+                <button
+                  onClick={() => setToolsOpen((s) => !s)}
+                  className={`p-2 rounded-full transition relative ${toolsOpen || isImageGenMode || (lockActive && lockedPerson) ? 'bg-[#38BDF8]/20 text-[#38BDF8]' : 'hover:bg-white/10 text-zinc-400 hover:text-white'}`}
+                  title="Pro Camera, Person Lock & AI Tools"
+                >
+                  <SlidersHorizontal className="w-4 h-4" />
+                  {(isImageGenMode || (lockActive && lockedPerson)) && <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-amber-400" />}
+                </button>
+                {(isImageGenMode || (lockActive && lockedPerson)) && (
+                  <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-[#38BDF8]/15 text-[#38BDF8] font-medium border border-[#38BDF8]/30">
+                    {lockActive && lockedPerson ? (poseDressRef ? 'Locked + Pose/Dress' : 'Person Locked') : 'Photo Mode'}
+                  </span>
+                )}
+              </div>
+
+              {isSending ? (
+                <button onClick={handleStop} title="Stop" className="p-2.5 rounded-full bg-red-500/20 text-red-300 border border-red-500/40"><Square className="w-4 h-4 fill-current" /></button>
+              ) : (
+                <button
+                  onClick={() => handleSend()}
+                  disabled={!input.trim() && !(lockActive && lockedPerson) && attachments.length === 0}
+                  className="p-2.5 rounded-full gemini-sparkle-bg text-white shadow-lg shadow-sky-500/25 hover:opacity-95 disabled:opacity-35 transition"
+                >
+                  <Send className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          <p className="text-[11px] text-center text-zinc-500 mt-2">
+            TriFlow AI Studio • Created by <span className="font-semibold text-[#38BDF8]">NAHIM</span>
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}
