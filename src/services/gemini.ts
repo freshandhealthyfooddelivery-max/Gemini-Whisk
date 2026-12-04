@@ -34,7 +34,6 @@ export function saveCustomApis(apis: CustomApiProvider[]) {
   }
 }
 
-// Tiered Company Catalog: ordered from lowest daily limit at top -> highest/unlimited at bottom
 export const STATIC_MODEL_COMPANIES: CompanyTierGroup[] = [
   {
     companyId: 'openrouter',
@@ -164,7 +163,6 @@ export function getModelDisplayLabel(id: string): string {
   return id;
 }
 
-// Backward-compatible flat lists for WhiskStudio & SettingsModal
 export const CHAT_MODELS = [
   { id: 'auto', label: '✨ Auto (Smart Router)' },
   ...STATIC_MODEL_COMPANIES.flatMap((c) =>
@@ -285,10 +283,10 @@ export const GUIDANCE_LEVELS = [
 ] as const;
 
 export const IDENTITY_LOCK_MODES: Array<{ value: IdentityLockMode; label: string }> = [
+  { value: 'off', label: '🔓 Lock OFF (Normal / Free)' },
   { value: 'body-and-face', label: '🔒 Keep Face & Body 100% (Change Dress/Pose)' },
   { value: 'face-custom-body', label: '✨ Lock Face Only (Edit Body/Skin Tone)' },
   { value: 'full-person', label: '🔒 Full Person + Dress Lock (Scene Only)' },
-  { value: 'off', label: '🔓 Lock OFF (Free)' },
 ];
 
 export const ASPECT_RATIOS: Array<{ value: AspectRatio; label: string }> = [
@@ -499,7 +497,10 @@ export async function streamGeminiChat(params: {
     params.onChunk(res.text);
     return res;
   } catch (err) {
-    if (!params.apiKey.trim()) throw err;
+    // Only fall back to direct client if Auto or a Gemini model was selected
+    if (!params.apiKey.trim() || (params.model !== 'auto' && !params.model.startsWith('gemini-'))) {
+      throw err;
+    }
     const ai = getDirectClient(params.apiKey);
     const fallbackModel = params.model === 'auto' ? 'gemini-4-hydrogen' : params.model;
     const stream = await ai.models.generateContentStream({ model: fallbackModel, contents, config: { systemInstruction: sys } });
@@ -561,7 +562,9 @@ export async function generateChatImage(params: {
     );
     return await resolveHordeIfPending(res, params.signal, params.apiKey);
   } catch (err) {
-    if (!params.apiKey.trim()) throw err;
+    if (!params.apiKey.trim() || (params.model !== 'auto' && !params.model.startsWith('gemini-'))) {
+      throw err;
+    }
     const ai = getDirectClient(params.apiKey);
     const directModel = params.model === 'auto' ? 'gemini-nano-banana-2.1' : params.model;
     const response = await ai.models.generateContent({
@@ -676,7 +679,9 @@ export async function generateWhiskComposition(params: {
     );
     result = await resolveHordeIfPending(rawRes, undefined, params.apiKey);
   } catch (err) {
-    if (!params.apiKey.trim()) throw err;
+    if (!params.apiKey.trim() || (params.model !== 'auto' && !params.model.startsWith('gemini-'))) {
+      throw err;
+    }
     const ai = getDirectClient(params.apiKey);
     const directModel = params.model === 'auto' ? 'gemini-nano-banana-2.1' : params.model;
     const response = await ai.models.generateContent({
