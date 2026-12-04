@@ -79,6 +79,12 @@ function aspectRatioToSize(ratio?: string): { width: number; height: number } {
   return { width: round16((maxEdge * rw) / rh), height: maxEdge };
 }
 
+function toPollinationsEditSize(width: number, height: number): string {
+  if (width > height) return '1536x1024';
+  if (height > width) return '1024x1536';
+  return '1024x1024';
+}
+
 function toGeminiImageSize(tier?: string): '1K' | '2K' | '4K' {
   if (tier === '4K' || tier === '8K') return '4K';
   if (tier === 'UHD' || tier === '2K') return '2K';
@@ -272,8 +278,8 @@ function detectImageIntent(contents: unknown): string | null {
   if (!text) return null;
 
   if (
-    /(analyze|describe|explain|read|translate|কি লেখা|বিশ্লেষণ|ব্যাখ্যা|কী আছে)/i.test(text) &&
-    !/(বানাও|তৈরি|আঁকো|দাও|চেঞ্জ|পরাও|create|generate|draw|edit|change|wear|pose)/i.test(text)
+    /(analyze|describe|explain|read|translate|কি লেখা|বিশ্লেষণ|ব্যাখ্যা|কী আছে|কেমন)/i.test(text) &&
+    !/(বানাও|তৈরি কর|আঁকো|বানিয়ে দাও|করে দাও|পরাও|create|generate|draw|edit|render)/i.test(text)
   ) {
     return null;
   }
@@ -281,7 +287,7 @@ function detectImageIntent(contents: unknown): string | null {
   const engRegex =
     /\b(create|generate|make|draw|paint|render|design)\b.*\b(image|photo|pic|picture|portrait|wallpaper|logo|art|man|woman|boy|girl|scene|cat|dog)\b/i;
   const bnRegex =
-    /(ছবি|ফটো|পিক|পিকচার).*(তৈরি|বানা|বানিয়ে|দাও|আঁক|জেনারেট|করে দাও)|(তৈরি|বানা|বানিয়ে|আঁক|জেনারেট).*(ছবি|ফটো|পিক)/i;
+    /(ছবি|ফটো|পিক|পিকচার).*(তৈরি কর|বানাও|বানিয়ে দাও|আঁকো|জেনারেট|করে দাও)|(তৈরি কর|বানাও|বানিয়ে দাও|আঁকো|জেনারেট).*(ছবি|ফটো|পিক)/i;
 
   if (engRegex.test(text) || bnRegex.test(text)) return text;
   return null;
@@ -506,7 +512,6 @@ async function generateTextWithFallback(
 ): Promise<{ text: string; modelUsed: string }> {
   const choice = primaryModel || 'auto';
 
-  // STRICT MANUAL MODE: when user picks a specific model, run ONLY that exact model!
   if (choice !== 'auto') {
     if (choice.startsWith('custom:text:')) {
       const id = choice.replace('custom:text:', '');
@@ -548,7 +553,6 @@ async function generateTextWithFallback(
     }
   }
 
-  // AUTO MODE: Smart Auto-Fallback across all companies
   const geminiChain = ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'];
   let lastError: unknown;
 
@@ -688,7 +692,7 @@ async function callPollinationsImage(params: {
     const form = new FormData();
     form.append('model', cleanModel);
     form.append('prompt', params.prompt.slice(0, 1500));
-    form.append('size', `${params.width}x${params.height}`);
+    form.append('size', toPollinationsEditSize(params.width, params.height));
     form.append('private', 'true');
     params.refImages.slice(0, 4).forEach((img, idx) => {
       const buf = Buffer.from(img.data, 'base64');
@@ -999,7 +1003,8 @@ async function generateHyperRealImage(
     customApis?: CustomApiPayload[];
   }
 ) {
-  const hasRefs = Boolean(params.refImages?.length) && params.identityLockMode !== 'off';
+  const hasRefs = Boolean(params.refImages?.length);
+  const lockActive = hasRefs && params.identityLockMode && params.identityLockMode !== 'off';
   const { width, height } = aspectRatioToSize(params.aspectRatio);
   const usedSeed =
     typeof params.seed === 'number' && Number.isFinite(params.seed)
@@ -1039,10 +1044,9 @@ async function generateHyperRealImage(
   const choice = params.modelChoice || 'auto';
   const isManual = choice !== 'auto';
 
-  // STRICT MANUAL MODE GUARD: never switch to a different model when user manually selected one!
   if (isManual && hasRefs && !isRefCapable(choice)) {
     throw new Error(
-      `আপনার সিলেক্ট করা মডেল (${choice}) ছবি/Person Lock সাপোর্ট করে না। এটি চালাতে Lock OFF করুন অথবা Auto / FLUX.2 / Pollinations (+Lock) সিলেক্ট করুন।`
+      `আপনার সিলেক্ট করা মডেল (${choice}) রেফারেন্স ছবি / Person Lock সাপোর্ট করে না। এটি চালাতে ছবি/Lock সরান অথবা Auto / FLUX.2 / Pollinations (+Lock) সিলেক্ট করুন।`
     );
   }
 
@@ -1087,7 +1091,6 @@ async function generateHyperRealImage(
     .filter((a) => a.kind === 'image')
     .map((a) => `custom:image:${a.id}`);
 
-  // If Manual: ONLY run [choice]. If Auto: run full fallback chain!
   const pipeline: string[] = isManual
     ? [choice]
     : Array.from(
@@ -1119,17 +1122,18 @@ async function generateHyperRealImage(
       try {
         const geminiParts: Part[] = [];
         if (hasRefs && params.refImages?.length) {
-          const lockInstruction = params.hasPoseDressRef
-            ? params.identityLockMode === 'face-custom-body'
-              ? 'CRITICAL DUAL-PHOTO LOCK: Keep the 100% EXACT face and identity of the person in the FIRST photo (image 1) completely unchanged. Copy ONLY the outfit, accessories, pose, and body language from the SECOND photo (image 2).'
-              : 'CRITICAL DUAL-PHOTO LOCK: Keep the 100% EXACT person (identical face AND identical body proportions) from the FIRST photo (image 1). Put them into the exact dress, accessories, pose, and body language of the SECOND photo (image 2).'
-            : params.identityLockMode === 'full-person'
-            ? 'STRICT LOCK: Preserve the exact person, face, body, and outfit from the attached photo (image 1).'
-            : params.identityLockMode === 'face-custom-body'
-            ? 'CRITICAL FACE LOCK: Keep the 100% EXACT face and facial identity of the person in image 1 unchanged while adjusting body build, skin clarity/tone, dress, pose, and scene as instructed.'
-            : 'CRITICAL PERSON LOCK: Keep the EXACT face and natural body proportions of the person in image 1 unchanged while changing ONLY their outfit, accessories, pose, and scene.';
-
-          geminiParts.push({ text: lockInstruction });
+          if (lockActive) {
+            const lockInstruction = params.hasPoseDressRef
+              ? params.identityLockMode === 'face-custom-body'
+                ? 'CRITICAL DUAL-PHOTO LOCK: Keep the 100% EXACT face and identity of the person in the FIRST photo (image 1) completely unchanged. Copy ONLY the outfit, accessories, pose, and body language from the SECOND photo (image 2).'
+                : 'CRITICAL DUAL-PHOTO LOCK: Keep the 100% EXACT person (identical face AND identical body proportions) from the FIRST photo (image 1). Put them into the exact dress, accessories, pose, and body language of the SECOND photo (image 2).'
+              : params.identityLockMode === 'full-person'
+              ? 'STRICT LOCK: Preserve the exact person, face, body, and outfit from the attached photo (image 1).'
+              : params.identityLockMode === 'face-custom-body'
+              ? 'CRITICAL FACE LOCK: Keep the 100% EXACT face and facial identity of the person in image 1 unchanged while adjusting body build, skin clarity/tone, dress, pose, and scene as instructed.'
+              : 'CRITICAL PERSON LOCK: Keep the EXACT face and natural body proportions of the person in image 1 unchanged while changing ONLY their outfit, accessories, pose, and scene.';
+            geminiParts.push({ text: lockInstruction });
+          }
           params.refImages.slice(0, 14).forEach((img) => {
             geminiParts.push({ inlineData: { mimeType: img.mimeType, data: img.data } });
           });
@@ -1421,7 +1425,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           ai,
           lastTurn?.parts || [{ text: imgPrompt }],
           refImages.length > 0,
-          true,
+          false,
           {
             identityLockMode: payload.identityLockMode,
             hasPoseDressRef: Boolean(payload.hasPoseDressRef),
@@ -1584,7 +1588,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const aspectRatio = payload.aspectRatio === '9:16' ? '9:16' : '16:9';
       const durationSec = Number(payload.durationSec) || 6;
       const cameraMotion = String(payload.cameraMotion || 'auto');
-      const identityLockMode = String(payload.identityLockMode || 'body-and-face');
+      const identityLockMode = String(payload.identityLockMode || 'off');
       const refImages = (payload.refImages || []) as Array<{ mimeType: string; data: string }>;
       const previousInteractionId = payload.previousInteractionId as string | undefined;
       const modelChoice = String(payload.model || 'auto');
