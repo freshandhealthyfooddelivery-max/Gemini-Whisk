@@ -7,6 +7,16 @@ export const config = {
   maxDuration: 60,
 };
 
+interface CustomApiPayload {
+  id: string;
+  name: string;
+  kind: 'text' | 'image';
+  endpoint: string;
+  apiKey: string;
+  modelId: string;
+  enabled: boolean;
+}
+
 function initFirebaseAdmin() {
   if (!getApps().length) {
     const raw = process.env.FIREBASE_SERVICE_ACCOUNT;
@@ -46,6 +56,10 @@ function round16(n: number): number {
   return Math.max(512, Math.min(1024, Math.round(n / 16) * 16));
 }
 
+function round64(n: number): number {
+  return Math.max(512, Math.min(1024, Math.round(n / 64) * 64));
+}
+
 function aspectRatioToSize(ratio?: string): { width: number; height: number } {
   const maxEdge = 1024;
   const ratioMap: Record<string, [number, number]> = {
@@ -61,9 +75,7 @@ function aspectRatioToSize(ratio?: string): { width: number; height: number } {
   };
   const [rw, rh] = ratioMap[ratio || '1:1'] || [1, 1];
   if (rw === rh) return { width: maxEdge, height: maxEdge };
-  if (rw > rh) {
-    return { width: maxEdge, height: round16((maxEdge * rh) / rw) };
-  }
+  if (rw > rh) return { width: maxEdge, height: round16((maxEdge * rh) / rw) };
   return { width: round16((maxEdge * rw) / rh), height: maxEdge };
 }
 
@@ -133,58 +145,49 @@ function buildBodySkinDirective(bodyBuild?: string, skinTone?: string, lockMode?
     deep_rich: 'deep rich natural skin tone while keeping exact facial identity',
     original: '',
   };
-  if (skinTone && skinMap[skinTone]) {
-    parts.push(skinMap[skinTone]);
-  }
+  if (skinTone && skinMap[skinTone]) parts.push(skinMap[skinTone]);
 
   return parts.join(', ');
 }
 
 function buildProPhotoSuffix(d: ProPhotoDirectives): string {
   const styleMap: Record<string, string> = {
-    candid:
-      'raw unedited real-life photograph, authentic real human skin with subtle pores and natural details, real fabric folds, candid documentary realism, zero airbrushing, zero CGI sheen',
-    photo:
-      'authentic unretouched DSLR photograph, natural human skin texture, realistic eye catchlights, genuine real-world depth, NOT 3D render, NOT plastic skin',
-    cinematic:
-      '35mm motion picture film still, subtle Kodak Vision3 grain, authentic film depth of field, natural skin texture',
+    candid: 'raw unedited real-life photograph, authentic real human skin with subtle pores, real fabric folds, candid documentary realism, zero airbrushing, zero CGI sheen',
+    photo: 'authentic unretouched DSLR photograph, natural human skin texture, realistic eye catchlights, genuine depth, NOT 3D render',
+    cinematic: '35mm motion picture film still, subtle Kodak Vision3 grain, authentic depth of field, natural skin texture',
     anime: 'high-budget theatrical anime film still, crisp cel shading, expressive lighting',
-    '3d': 'photorealistic 3D studio octane render, physically based materials, realistic global illumination',
+    '3d': 'photorealistic 3D studio octane render, physically based materials',
     art: 'museum-grade fine art oil painting, expressive brushwork, rich canvas texture',
     none: '',
   };
-
   const bodyMap: Record<string, string> = {
-    iphone16: 'captured on iPhone 16 Pro main camera',
+    iphone16: 'captured on iPhone 16 Pro',
     sony_a7rv: 'shot on Sony A7R V full-frame camera',
-    canon_r5: 'shot on Canon EOS R5, true natural skin tones',
+    canon_r5: 'shot on Canon EOS R5',
     leica_m11: 'shot on Leica M11 rangefinder',
     arri_alexa: 'shot on ARRI Alexa 65 cinema camera',
-    portra400: 'shot on Kodak Portra 400 35mm film',
+    portra400: 'shot on Kodak Portra 400 film',
     auto: '',
   };
-
   const lensMap: Record<string, string> = {
-    wide24: '24mm f/2.8 wide-angle lens',
+    wide24: '24mm f/2.8 wide lens',
     street35: '35mm f/2.0 street lens',
-    natural50: '50mm f/1.4 natural prime lens',
+    natural50: '50mm f/1.4 natural lens',
     portrait85: '85mm f/1.4 portrait lens, optical bokeh',
     tele135: '135mm f/1.8 telephoto lens',
     macro: '100mm f/2.8 macro lens',
     auto: '',
   };
-
   const lightMap: Record<string, string> = {
-    daylight: 'natural outdoor daylight with realistic shadows',
-    golden: 'warm golden hour sunlight, soft rim light',
-    overcast: 'soft diffused overcast natural shade',
-    studio: 'studio softbox key light with subtle rim light',
+    daylight: 'natural daylight',
+    golden: 'warm golden hour sunlight',
+    overcast: 'soft diffused overcast shade',
+    studio: 'studio softbox key light',
     chiaroscuro: 'dramatic low-key lighting',
-    neon: 'night street neon reflections',
-    flash90s: 'candid direct flash photography',
+    neon: 'night street neon glow',
+    flash90s: 'candid direct flash',
     auto: '',
   };
-
   const colorMap: Record<string, string> = {
     warm_cine: 'warm cinematic color grade',
     cool_moody: 'cool moody color tones',
@@ -247,6 +250,21 @@ function toOpenAIMessages(contents: unknown, systemInstruction?: string) {
   return messages;
 }
 
+function stripImagesFromOpenAIMessages(messages: Array<{ role: string; content: unknown }>) {
+  return messages.map((m) =>
+    Array.isArray(m.content)
+      ? {
+          ...m,
+          content:
+            m.content
+              .filter((c: { type?: string }) => c.type === 'text')
+              .map((c: { text?: string }) => c.text)
+              .join('\n') || 'Describe request',
+        }
+      : m
+  );
+}
+
 function detectImageIntent(contents: unknown): string | null {
   if (!Array.isArray(contents) || contents.length === 0) return null;
   const last = contents[contents.length - 1] as { parts?: Part[] };
@@ -274,80 +292,124 @@ function extractImageTag(text: string): string | null {
   return m ? m[1].trim() : null;
 }
 
-async function callGroqText(
-  contents: unknown,
-  systemInstruction?: string,
-  preferredModel?: string
-): Promise<{ text: string; modelUsed: string } | null> {
+async function callGroqText(contents: unknown, systemInstruction?: string, preferredModel?: string) {
   const apiKey = process.env.GROQ_API_KEY?.trim();
   if (!apiKey) return null;
 
-  const hasImages =
-    Array.isArray(contents) &&
-    contents.some((t: { parts?: Part[] }) => t.parts?.some((p) => p.inlineData?.data));
-
-  const groqDefaults = hasImages
-    ? ['qwen/qwen3.8-27b', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b']
-    : ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b', 'openai/gpt-oss-safeguard-20b'];
-
+  const defaults = ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b', 'openai/gpt-oss-safeguard-20b'];
   const cleanPref = preferredModel?.replace(/^groq:/, '');
-  const candidates =
-    cleanPref && !cleanPref.startsWith('auto')
-      ? Array.from(new Set([cleanPref, ...groqDefaults]))
-      : groqDefaults;
-
+  const candidates = cleanPref ? Array.from(new Set([cleanPref, ...defaults])) : defaults;
   const messages = toOpenAIMessages(contents, systemInstruction);
 
   for (const model of candidates) {
     try {
-      const safeMessages = model.includes('qwen')
-        ? messages
-        : messages.map((m) =>
-            Array.isArray(m.content)
-              ? {
-                  ...m,
-                  content:
-                    m.content
-                      .filter((c: { type?: string }) => c.type === 'text')
-                      .map((c: { text?: string }) => c.text)
-                      .join('\n') || 'Describe request',
-                }
-              : m
-          );
-
+      const safeMsgs = model.includes('qwen') ? messages : stripImagesFromOpenAIMessages(messages);
       const res = await fetchWithTimeout(
         'https://api.groq.com/openai/v1/chat/completions',
         {
           method: 'POST',
           headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ model, messages: safeMessages, max_tokens: 2048 }),
+          body: JSON.stringify({ model, messages: safeMsgs, max_tokens: 2048 }),
         },
-        15000
+        14000
       );
       if (!res.ok) continue;
       const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
       const text = data.choices?.[0]?.message?.content;
       if (text) return { text, modelUsed: `Groq (${model.split('/').pop()})` };
     } catch {
-      // try next Groq model
+      // next Groq model
     }
   }
   return null;
 }
 
-async function callCloudflareText(
-  contents: unknown,
-  systemInstruction?: string
-): Promise<{ text: string; modelUsed: string } | null> {
+async function callOvhText(contents: unknown, systemInstruction?: string, preferredModel?: string) {
+  const apiKey = process.env.OVH_AI_API_KEY?.trim();
+  const defaults = [
+    'Meta-Llama-3_3-70B-Instruct',
+    'Qwen2.5-VL-72B-Instruct',
+    'Qwen2.5-Coder-32B-Instruct',
+    'DeepSeek-R1-Distill-Llama-70B',
+  ];
+  const cleanPref = preferredModel?.replace(/^ovh:/, '');
+  const candidates = cleanPref ? Array.from(new Set([cleanPref, ...defaults])) : defaults;
+  const messages = toOpenAIMessages(contents, systemInstruction);
+
+  for (const model of candidates) {
+    try {
+      const safeMsgs = model.includes('VL') ? messages : stripImagesFromOpenAIMessages(messages);
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+
+      const res = await fetchWithTimeout(
+        'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions',
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ model, messages: safeMsgs, max_tokens: 2048 }),
+        },
+        16000
+      );
+      if (!res.ok) continue;
+      const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+      const text = data.choices?.[0]?.message?.content;
+      if (text) return { text, modelUsed: `OVHcloud (${model})` };
+    } catch {
+      // next OVH model
+    }
+  }
+  return null;
+}
+
+async function callOpenRouterText(contents: unknown, systemInstruction?: string, preferredModel?: string) {
+  const apiKey = process.env.OPENROUTER_API_KEY?.trim();
+  if (!apiKey) return null;
+
+  const defaults = [
+    'openrouter/free',
+    'google/gemma-4-31b-it:free',
+    'nvidia/nemotron-3-super:free',
+    'qwen/qwen3-coder:free',
+  ];
+  const cleanPref = preferredModel?.replace(/^openrouter:/, '');
+  const candidates = cleanPref ? Array.from(new Set([cleanPref, ...defaults])) : defaults;
+  const messages = toOpenAIMessages(contents, systemInstruction);
+
+  for (const model of candidates) {
+    try {
+      const res = await fetchWithTimeout(
+        'https://openrouter.ai/api/v1/chat/completions',
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            'Content-Type': 'application/json',
+            'HTTP-Referer': 'https://triflow.app',
+            'X-Title': 'TriFlow AI',
+          },
+          body: JSON.stringify({ model, messages, max_tokens: 2048 }),
+        },
+        16000
+      );
+      if (!res.ok) continue;
+      const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+      const text = data.choices?.[0]?.message?.content;
+      if (text) return { text, modelUsed: `OpenRouter (${model.split('/').pop()})` };
+    } catch {
+      // next OpenRouter model
+    }
+  }
+  return null;
+}
+
+async function callCloudflareText(contents: unknown, systemInstruction?: string) {
   const accountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim();
   const apiToken = process.env.CLOUDFLARE_API_TOKEN?.trim();
   if (!accountId || !apiToken) return null;
 
   const cfModels = ['@cf/google/gemma-4-26b-a4b-it', '@cf/meta/llama-3.3-70b-instruct-fp8-fast'];
-  const messages = toOpenAIMessages(contents, systemInstruction).map((m) => ({
-    role: m.role,
-    content: typeof m.content === 'string' ? m.content : extractTextFromContents(contents),
-  }));
+  const messages = stripImagesFromOpenAIMessages(toOpenAIMessages(contents, systemInstruction));
 
   for (const model of cfModels) {
     try {
@@ -373,21 +435,64 @@ async function callCloudflareText(
   return null;
 }
 
+async function callCustomTextApi(api: CustomApiPayload, contents: unknown, systemInstruction?: string) {
+  try {
+    const messages = stripImagesFromOpenAIMessages(toOpenAIMessages(contents, systemInstruction));
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (api.apiKey?.trim()) headers.Authorization = `Bearer ${api.apiKey.trim()}`;
+
+    const res = await fetchWithTimeout(
+      api.endpoint.trim(),
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ model: api.modelId.trim(), messages, max_tokens: 2048 }),
+      },
+      16000
+    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+      text?: string;
+      response?: string;
+    };
+    const text = data.choices?.[0]?.message?.content || data.text || data.response;
+    if (text) return { text, modelUsed: `Custom (${api.name})` };
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
 async function generateTextWithFallback(
   ai: GoogleGenAI | null,
   primaryModel: string,
   contents: unknown,
-  systemInstruction?: string
+  systemInstruction?: string,
+  customApis: CustomApiPayload[] = []
 ): Promise<{ text: string; modelUsed: string }> {
   const geminiChain = ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'];
   const choice = primaryModel || 'auto';
 
-  if (choice.startsWith('groq:')) {
+  if (choice.startsWith('custom:text:')) {
+    const id = choice.replace('custom:text:', '');
+    const custom = customApis.find((a) => a.id === id && a.kind === 'text');
+    if (custom) {
+      const c = await callCustomTextApi(custom, contents, systemInstruction);
+      if (c) return c;
+    }
+  } else if (choice.startsWith('openrouter:')) {
+    const o = await callOpenRouterText(contents, systemInstruction, choice);
+    if (o) return o;
+  } else if (choice.startsWith('ovh:')) {
+    const v = await callOvhText(contents, systemInstruction, choice);
+    if (v) return v;
+  } else if (choice.startsWith('groq:')) {
     const g = await callGroqText(contents, systemInstruction, choice);
     if (g) return g;
   } else if (choice.startsWith('@cf/')) {
-    const c = await callCloudflareText(contents, systemInstruction);
-    if (c) return c;
+    const cf = await callCloudflareText(contents, systemInstruction);
+    if (cf) return cf;
   }
 
   let lastError: unknown;
@@ -416,12 +521,23 @@ async function generateTextWithFallback(
   const groqRes = await callGroqText(contents, systemInstruction);
   if (groqRes) return { text: groqRes.text, modelUsed: `Auto → ${groqRes.modelUsed}` };
 
+  const ovhRes = await callOvhText(contents, systemInstruction);
+  if (ovhRes) return { text: ovhRes.text, modelUsed: `Auto → ${ovhRes.modelUsed}` };
+
+  const orRes = await callOpenRouterText(contents, systemInstruction);
+  if (orRes) return { text: orRes.text, modelUsed: `Auto → ${orRes.modelUsed}` };
+
   const cfRes = await callCloudflareText(contents, systemInstruction);
   if (cfRes) return { text: cfRes.text, modelUsed: `Auto → ${cfRes.modelUsed}` };
 
+  for (const api of customApis.filter((a) => a.kind === 'text')) {
+    const cRes = await callCustomTextApi(api, contents, systemInstruction);
+    if (cRes) return { text: cRes.text, modelUsed: `Auto → ${cRes.modelUsed}` };
+  }
+
   throw lastError instanceof Error
     ? lastError
-    : new Error('All text providers (Gemini, Groq, Cloudflare) are temporarily busy.');
+    : new Error('All text providers are currently busy.');
 }
 
 async function callCloudflareImage(params: {
@@ -432,7 +548,7 @@ async function callCloudflareImage(params: {
   seed: number;
   guidanceScale?: number;
   refImages?: Array<{ mimeType: string; data: string }>;
-}): Promise<{ mimeType: string; data: string; previewUrl: string }> {
+}) {
   const accountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim();
   const apiToken = process.env.CLOUDFLARE_API_TOKEN?.trim();
   if (!accountId || !apiToken) {
@@ -443,7 +559,6 @@ async function callCloudflareImage(params: {
   const isFlux2Dev = params.model.includes('flux-2-dev');
   const isFlux2Klein = params.model.includes('flux-2-klein');
   const isSchnell = params.model.includes('flux-1-schnell');
-
   const guidance = params.guidanceScale && Number.isFinite(params.guidanceScale) ? params.guidanceScale : 5.0;
 
   let res: Response;
@@ -454,10 +569,7 @@ async function callCloudflareImage(params: {
     form.append('height', String(params.height));
     form.append('seed', String(params.seed));
     form.append('guidance', String(guidance));
-
-    if (isFlux2Dev) {
-      form.append('steps', '25');
-    }
+    if (isFlux2Dev) form.append('steps', '25');
 
     if (params.refImages?.length) {
       params.refImages.slice(0, 4).forEach((img, idx) => {
@@ -494,7 +606,6 @@ async function callCloudflareImage(params: {
   }
 
   const contentType = res.headers.get('content-type') || '';
-
   if (contentType.includes('application/json')) {
     const json = (await res.json()) as { result?: { image?: string } };
     const b64 = json.result?.image;
@@ -516,18 +627,18 @@ async function callPollinationsImage(params: {
   height: number;
   seed: number;
   refImages?: Array<{ mimeType: string; data: string }>;
-}): Promise<{ mimeType: string; data: string; previewUrl: string }> {
+}) {
   const apiKey = process.env.POLLINATIONS_API_KEY?.trim();
   if (!apiKey) throw new Error('Missing POLLINATIONS_API_KEY in Vercel');
 
   const cleanModel = params.model.replace(/^pollinations:/, '') || 'flux';
 
-  // If reference images are provided, use Pollinations OpenAI-compatible Image Edits endpoint!
   if (params.refImages?.length) {
     const form = new FormData();
     form.append('model', cleanModel);
     form.append('prompt', params.prompt.slice(0, 1500));
     form.append('size', `${params.width}x${params.height}`);
+    form.append('private', 'true');
     params.refImages.slice(0, 4).forEach((img, idx) => {
       const buf = Buffer.from(img.data, 'base64');
       const blob = new Blob([buf], { type: img.mimeType || 'image/jpeg' });
@@ -536,11 +647,7 @@ async function callPollinationsImage(params: {
 
     const editRes = await fetchWithTimeout(
       'https://gen.pollinations.ai/v1/images/edits',
-      {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${apiKey}` },
-        body: form,
-      },
+      { method: 'POST', headers: { Authorization: `Bearer ${apiKey}` }, body: form },
       25000
     );
 
@@ -551,16 +658,10 @@ async function callPollinationsImage(params: {
 
     const ct = editRes.headers.get('content-type') || '';
     if (ct.includes('application/json')) {
-      const json = (await editRes.json()) as {
-        data?: Array<{ b64_json?: string; url?: string }>;
-      };
+      const json = (await editRes.json()) as { data?: Array<{ b64_json?: string; url?: string }> };
       const item = json.data?.[0];
       if (item?.b64_json) {
-        return {
-          mimeType: 'image/png',
-          data: item.b64_json,
-          previewUrl: `data:image/png;base64,${item.b64_json}`,
-        };
+        return { mimeType: 'image/png', data: item.b64_json, previewUrl: `data:image/png;base64,${item.b64_json}` };
       }
       if (item?.url) {
         const imgFetch = await fetchWithTimeout(item.url, {}, 15000);
@@ -581,7 +682,7 @@ async function callPollinationsImage(params: {
   }
 
   const encodedPrompt = encodeURIComponent(params.prompt.slice(0, 1000));
-  const url = `https://gen.pollinations.ai/image/${encodedPrompt}?model=${encodeURIComponent(cleanModel)}&width=${params.width}&height=${params.height}&seed=${params.seed}&nologo=true&enhance=false`;
+  const url = `https://gen.pollinations.ai/image/${encodedPrompt}?model=${encodeURIComponent(cleanModel)}&width=${params.width}&height=${params.height}&seed=${params.seed}&nologo=true&private=true&enhance=false`;
 
   const res = await fetchWithTimeout(url, { headers: { Authorization: `Bearer ${apiKey}` } }, 22000);
   if (!res.ok) {
@@ -592,6 +693,158 @@ async function callPollinationsImage(params: {
   const buf = Buffer.from(await res.arrayBuffer());
   const data = buf.toString('base64');
   const mimeType = res.headers.get('content-type')?.split(';')[0] || 'image/jpeg';
+  return { mimeType, data, previewUrl: `data:${mimeType};base64,${data}` };
+}
+
+async function callAiHordeStart(params: {
+  model: string;
+  prompt: string;
+  width: number;
+  height: number;
+  seed: number;
+}) {
+  const apiKey = process.env.AI_HORDE_API_KEY?.trim() || '0000000000';
+  const cleanModel = params.model.replace(/^horde:/, '') || 'FLUX.1-Schnell fp8';
+  const isSchnell = cleanModel.toLowerCase().includes('schnell');
+
+  const body = {
+    prompt: params.prompt.slice(0, 950),
+    params: {
+      width: round64(params.width),
+      height: round64(params.height),
+      steps: isSchnell ? 4 : 25,
+      cfg_scale: isSchnell ? 1 : 6.5,
+      seed: String(params.seed),
+      n: 1,
+      sampler_name: 'k_euler',
+    },
+    models: [cleanModel],
+    nsfw: false,
+    censor_nsfw: true,
+    r2: true,
+  };
+
+  const res = await fetchWithTimeout(
+    'https://aihorde.net/api/v2/generate/async',
+    {
+      method: 'POST',
+      headers: {
+        apikey: apiKey,
+        'Client-Agent': 'TriFlowAI:2.0:app',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    },
+    12000
+  );
+
+  if (!res.ok) {
+    const txt = await res.text().catch(() => String(res.status));
+    throw new Error(`AI Horde (${res.status}): ${txt.slice(0, 120)}`);
+  }
+
+  const data = (await res.json()) as { id?: string };
+  if (!data.id) throw new Error('AI Horde did not return a job id.');
+
+  // Quick-poll up to ~10 seconds in case worker finishes fast
+  for (let i = 0; i < 4; i++) {
+    await new Promise((r) => setTimeout(r, 2500));
+    const checked = await checkAiHordeStatus(data.id);
+    if (checked.status === 'completed' && checked.image) {
+      return { status: 'completed' as const, image: checked.image, hordeId: data.id };
+    }
+  }
+
+  return { status: 'pending_horde' as const, hordeId: data.id };
+}
+
+async function checkAiHordeStatus(hordeId: string) {
+  const res = await fetchWithTimeout(
+    `https://aihorde.net/api/v2/generate/status/${encodeURIComponent(hordeId)}`,
+    { headers: { 'Client-Agent': 'TriFlowAI:2.0:app' } },
+    10000
+  );
+  if (!res.ok) throw new Error(`AI Horde status error (${res.status})`);
+  const data = (await res.json()) as {
+    done?: boolean;
+    faulted?: boolean;
+    generations?: Array<{ img?: string }>;
+  };
+
+  if (data.faulted) throw new Error('AI Horde generation faulted.');
+  if (!data.done) return { status: 'processing' as const };
+
+  const imgRef = data.generations?.[0]?.img;
+  if (!imgRef) throw new Error('AI Horde completed without image.');
+
+  if (imgRef.startsWith('http')) {
+    const imgFetch = await fetchWithTimeout(imgRef, {}, 15000);
+    if (!imgFetch.ok) throw new Error('Failed to fetch AI Horde image.');
+    const buf = Buffer.from(await imgFetch.arrayBuffer());
+    const b64 = buf.toString('base64');
+    const mimeType = imgFetch.headers.get('content-type')?.split(';')[0] || 'image/webp';
+    return {
+      status: 'completed' as const,
+      image: { mimeType, data: b64, previewUrl: `data:${mimeType};base64,${b64}` },
+    };
+  }
+
+  return {
+    status: 'completed' as const,
+    image: { mimeType: 'image/webp', data: imgRef, previewUrl: `data:image/webp;base64,${imgRef}` },
+  };
+}
+
+async function callCustomImageApi(api: CustomApiPayload, prompt: string, width: number, height: number) {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (api.apiKey?.trim()) headers.Authorization = `Bearer ${api.apiKey.trim()}`;
+
+  const res = await fetchWithTimeout(
+    api.endpoint.trim(),
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model: api.modelId.trim(),
+        prompt,
+        size: `${width}x${height}`,
+        n: 1,
+        response_format: 'b64_json',
+      }),
+    },
+    24000
+  );
+  if (!res.ok) {
+    throw new Error(`Custom ${api.name} (${res.status})`);
+  }
+
+  const ct = res.headers.get('content-type') || '';
+  if (ct.includes('application/json')) {
+    const json = (await res.json()) as {
+      data?: Array<{ b64_json?: string; url?: string }>;
+      image?: string;
+    };
+    const b64 = json.data?.[0]?.b64_json || json.image;
+    if (b64) {
+      const clean = b64.replace(/^data:image\/\w+;base64,/, '');
+      return { mimeType: 'image/png', data: clean, previewUrl: `data:image/png;base64,${clean}` };
+    }
+    const url = json.data?.[0]?.url;
+    if (url) {
+      const f = await fetchWithTimeout(url, {}, 15000);
+      if (f.ok) {
+        const buf = Buffer.from(await f.arrayBuffer());
+        const data = buf.toString('base64');
+        const mimeType = f.headers.get('content-type')?.split(';')[0] || 'image/png';
+        return { mimeType, data, previewUrl: `data:${mimeType};base64,${data}` };
+      }
+    }
+    throw new Error(`Custom ${api.name}: empty image JSON`);
+  }
+
+  const buf = Buffer.from(await res.arrayBuffer());
+  const data = buf.toString('base64');
+  const mimeType = ct.split(';')[0] || 'image/png';
   return { mimeType, data, previewUrl: `data:${mimeType};base64,${data}` };
 }
 
@@ -608,6 +861,7 @@ async function synthesizeFluxPrompt(
     bodyBuild?: string;
     skinTone?: string;
     autoTranslateBangla?: boolean;
+    customApis?: CustomApiPayload[];
   }
 ): Promise<string> {
   const rawText = parts.filter((p) => p.text).map((p) => p.text).join(' ').trim();
@@ -618,13 +872,10 @@ async function synthesizeFluxPrompt(
   let identityRule = '';
   if (hasRefImages && mode !== 'off') {
     if (options.hasPoseDressRef) {
-      if (mode === 'face-custom-body') {
-        identityRule =
-          'Start with: "Keep the EXACT face, eyes, nose, eyebrows, lips, and facial identity of the person in the first reference image (image 1) 100% unchanged. Transfer ONLY the outfit, accessories, pose, and body language from the second reference image (image 2) onto the person from image 1."';
-      } else {
-        identityRule =
-          'Start with: "Keep the EXACT person (100% identical face, facial identity, body proportions, and natural build) from the first reference image (image 1) completely unchanged. Transfer ONLY the exact dress, accessories, pose, and body language from the second reference image (image 2) onto the exact person from image 1."';
-      }
+      identityRule =
+        mode === 'face-custom-body'
+          ? 'Start with: "Keep the EXACT face, eyes, nose, eyebrows, lips, and facial identity of the person in the first reference image (image 1) 100% unchanged. Transfer ONLY the outfit, accessories, pose, and body language from the second reference image (image 2) onto the person from image 1."'
+          : 'Start with: "Keep the EXACT person (100% identical face, facial identity, body proportions, and natural build) from the first reference image (image 1) completely unchanged. Transfer ONLY the exact dress, accessories, pose, and body language from the second reference image (image 2) onto the exact person from image 1."';
     } else if (mode === 'body-and-face') {
       identityRule =
         'Start with: "Keep the EXACT person from the first reference image (image 1)—preserving their 100% identical face AND exact natural body proportions—completely unchanged, changing ONLY their outfit, accessories, pose, body language, and scene as requested."';
@@ -646,13 +897,16 @@ async function synthesizeFluxPrompt(
 
   try {
     const negNote = options.negativePrompt?.trim() ? `Avoid: ${options.negativePrompt.trim()}.` : '';
-    const res = await generateTextWithFallback(ai, 'auto', [
-      {
-        role: 'user',
-        parts: [
-          ...parts,
-          {
-            text: `You are a precision translator and photography director.
+    const res = await generateTextWithFallback(
+      ai,
+      'auto',
+      [
+        {
+          role: 'user',
+          parts: [
+            ...parts,
+            {
+              text: `You are a precision translator and photography director.
 Translate and structure the user's request (from Bangla, Banglish, or English) into ONE clear English image-editing/generation prompt (under 160 words).
 RULES:
 1. ${identityRule || 'Preserve 100% of every detail the user asked for (people, age, clothing, accessories, pose, body language, objects, background, lighting).'}
@@ -661,10 +915,13 @@ RULES:
 4. Use "image 1" for the first attached photo and "image 2" for the second attached photo if two photos are present.
 5. ${negNote}
 Output ONLY the final English prompt.`,
-          },
-        ],
-      },
-    ]);
+            },
+          ],
+        },
+      ],
+      undefined,
+      options.customApis
+    );
     return res.text.trim() || rawText.slice(0, 1000);
   } catch {
     return [framingText, bodySkinText, rawText].filter(Boolean).join('. ').slice(0, 1100);
@@ -691,6 +948,7 @@ async function generateHyperRealImage(
     hasPoseDressRef?: boolean;
     seed?: number;
     refImages?: Array<{ mimeType: string; data: string }>;
+    customApis?: CustomApiPayload[];
   }
 ) {
   const hasRefs = Boolean(params.refImages?.length) && params.identityLockMode !== 'off';
@@ -726,11 +984,10 @@ async function generateHyperRealImage(
     'gemini-2.5-flash-image',
   ];
 
-  // Reference-capable models ONLY when hasRefs=true (NEVER falls back to text-only random faces)
   const cfChain = hasRefs
     ? [
-        '@cf/black-forest-labs/flux-2-dev',
         '@cf/black-forest-labs/flux-2-klein-9b',
+        '@cf/black-forest-labs/flux-2-dev',
         '@cf/black-forest-labs/flux-2-klein-4b',
       ]
     : [
@@ -751,11 +1008,15 @@ async function generateHyperRealImage(
         'pollinations:gptimage',
       ]
     : [
-        'pollinations:nanobanana',
-        'pollinations:seedream',
         'pollinations:zimage',
+        'pollinations:seedream',
         'pollinations:flux',
       ];
+
+  const hordeChain = hasRefs ? [] : ['horde:FLUX.1-Schnell fp8', 'horde:Juggernaut XL'];
+  const customImgIds = (params.customApis || [])
+    .filter((a) => a.kind === 'image')
+    .map((a) => `custom:image:${a.id}`);
 
   const isRefCapable = (id: string) =>
     id.startsWith('gemini-') ||
@@ -765,7 +1026,8 @@ async function generateHyperRealImage(
     id === 'pollinations:seedream' ||
     id === 'pollinations:klein' ||
     id === 'pollinations:kontext' ||
-    id === 'pollinations:gptimage';
+    id === 'pollinations:gptimage' ||
+    id.startsWith('custom:image:');
 
   const pipeline: string[] = [];
   const choice = params.modelChoice || 'auto';
@@ -776,6 +1038,8 @@ async function generateHyperRealImage(
     ...googleRefModels,
     ...cfChain,
     ...pollinationsChain,
+    ...hordeChain,
+    ...customImgIds,
     ...(hasRefs ? [] : ['imagen-4.0-generate-001']),
   ]) {
     if (!pipeline.includes(m)) pipeline.push(m);
@@ -784,6 +1048,7 @@ async function generateHyperRealImage(
   let googleErrorNote = '';
   const cfErrors: string[] = [];
   const polliErrors: string[] = [];
+  const hordeErrors: string[] = [];
   let skipRemainingPaidGoogle = false;
   let skipRemainingCloudflare = false;
   let skipRemainingPollinations = false;
@@ -828,6 +1093,7 @@ async function generateHyperRealImage(
         const imgs = extractImages(outParts);
         if (imgs.length > 0) {
           return {
+            status: 'completed' as const,
             image: imgs[0],
             seed: usedSeed,
             engine: choice === 'auto' ? `Auto → ${modelId}` : modelId,
@@ -853,6 +1119,7 @@ async function generateHyperRealImage(
         const b64 = imgRes.generatedImages?.[0]?.image?.imageBytes;
         if (b64) {
           return {
+            status: 'completed' as const,
             image: { mimeType: 'image/png', data: b64, previewUrl: `data:image/png;base64,${b64}` },
             seed: usedSeed,
             engine: choice === 'auto' ? `Auto → ${modelId}` : modelId,
@@ -877,6 +1144,7 @@ async function generateHyperRealImage(
         });
         const shortName = modelId.split('/').pop() || modelId;
         return {
+          status: 'completed' as const,
           image: cfImg,
           seed: usedSeed,
           engine: choice === 'auto' ? `Auto → Cloudflare ${shortName}` : `Cloudflare ${shortName}`,
@@ -903,6 +1171,7 @@ async function generateHyperRealImage(
         });
         const shortName = modelId.replace('pollinations:', '');
         return {
+          status: 'completed' as const,
           image: polliImg,
           seed: usedSeed,
           engine: choice === 'auto' ? `Auto → Pollinations ${shortName}` : `Pollinations ${shortName}`,
@@ -915,12 +1184,60 @@ async function generateHyperRealImage(
         }
       }
     }
+
+    if (modelId.startsWith('horde:') && !hasRefs) {
+      try {
+        const hordeRes = await callAiHordeStart({
+          model: modelId,
+          prompt: finalPrompt,
+          width,
+          height,
+          seed: usedSeed,
+        });
+        const shortName = modelId.replace('horde:', '');
+        const label = choice === 'auto' ? `Auto → AI Horde (${shortName})` : `AI Horde (${shortName})`;
+        if (hordeRes.status === 'completed') {
+          return {
+            status: 'completed' as const,
+            image: hordeRes.image,
+            seed: usedSeed,
+            engine: label,
+          };
+        }
+        return {
+          status: 'pending_horde' as const,
+          hordeId: hordeRes.hordeId,
+          seed: usedSeed,
+          engine: label,
+        };
+      } catch (err) {
+        hordeErrors.push(err instanceof Error ? err.message : `${modelId} failed`);
+      }
+    }
+
+    if (modelId.startsWith('custom:image:')) {
+      const id = modelId.replace('custom:image:', '');
+      const custom = (params.customApis || []).find((a) => a.id === id && a.kind === 'image');
+      if (custom) {
+        try {
+          const cImg = await callCustomImageApi(custom, finalPrompt, width, height);
+          return {
+            status: 'completed' as const,
+            image: cImg,
+            seed: usedSeed,
+            engine: choice === 'auto' ? `Auto → ${custom.name}` : custom.name,
+          };
+        } catch (err) {
+          hordeErrors.push(err instanceof Error ? err.message : `${custom.name} failed`);
+        }
+      }
+    }
   }
 
   throw new Error(
     hasRefs
       ? `Identity-Lock engines busy — CF: ${cfErrors[0] || 'N/A'} || Pollinations: ${polliErrors[0] || 'N/A'}`
-      : `Google: ${googleErrorNote || '0 quota'} || CF: ${cfErrors[0] || 'Unavailable'} || Pollinations: ${polliErrors[0] || 'Unavailable'}`
+      : `Google: ${googleErrorNote || '0 quota'} || CF: ${cfErrors[0] || 'Unavailable'} || Pollinations: ${polliErrors[0] || 'Unavailable'} || Horde: ${hordeErrors[0] || 'Unavailable'}`
   );
 }
 
@@ -973,20 +1290,34 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       : null;
 
     const { action, payload = {} } = req.body || {};
+    const customApis = Array.isArray(payload.customApis) ? (payload.customApis as CustomApiPayload[]) : [];
+
+    if (action === 'hordeStatus') {
+      const hordeId = String(payload.hordeId || '').trim();
+      if (!hordeId) return res.status(400).json({ error: 'Missing hordeId' });
+      const status = await checkAiHordeStatus(hordeId);
+      return res.status(200).json({ ...status, modelUsed: payload.modelUsed });
+    }
 
     if (action === 'enhance') {
       const prompt = String(payload.prompt || '').trim();
       if (!prompt) return res.status(400).json({ error: 'Prompt required' });
-      const result = await generateTextWithFallback(ai, 'auto', [
-        {
-          role: 'user',
-          parts: [
-            {
-              text: `Rewrite this into ONE vivid, authentic, unedited real-life English photography or cinematic scene prompt (under 95 words) keeping every detail of the original request. Output ONLY the improved prompt:\n\n${prompt}`,
-            },
-          ],
-        },
-      ]);
+      const result = await generateTextWithFallback(
+        ai,
+        'auto',
+        [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: `Rewrite this into ONE vivid, authentic, unedited real-life English photography or cinematic scene prompt (under 95 words) keeping every detail of the original request. Output ONLY the improved prompt:\n\n${prompt}`,
+              },
+            ],
+          },
+        ],
+        undefined,
+        customApis
+      );
       return res.status(200).json({ text: result.text.trim(), modelUsed: result.modelUsed });
     }
 
@@ -994,12 +1325,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const image = payload.image as { mimeType: string; data: string } | undefined;
       const guidance = String(payload.guidance || 'Describe this image concisely.');
       if (!image?.data) return res.status(400).json({ error: 'Image required' });
-      const result = await generateTextWithFallback(ai, 'auto', [
-        {
-          role: 'user',
-          parts: [{ inlineData: { mimeType: image.mimeType, data: image.data } }, { text: guidance }],
-        },
-      ]);
+      const result = await generateTextWithFallback(
+        ai,
+        'auto',
+        [
+          {
+            role: 'user',
+            parts: [{ inlineData: { mimeType: image.mimeType, data: image.data } }, { text: guidance }],
+          },
+        ],
+        undefined,
+        customApis
+      );
       return res.status(200).json({ text: result.text.trim(), modelUsed: result.modelUsed });
     }
 
@@ -1021,6 +1358,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             bodyBuild: payload.bodyBuild,
             skinTone: payload.skinTone,
             autoTranslateBangla: payload.autoTranslateBangla,
+            customApis,
           }
         );
         const generated = await generateHyperRealImage(ai, {
@@ -1041,7 +1379,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           hasPoseDressRef: Boolean(payload.hasPoseDressRef),
           seed: payload.seed,
           refImages,
+          customApis,
         });
+        if (generated.status === 'pending_horde') {
+          return res.status(200).json({
+            status: 'pending_horde',
+            hordeId: generated.hordeId,
+            seed: generated.seed,
+            modelUsed: generated.engine,
+          });
+        }
         return res.status(200).json({
           text: `Generated with **${generated.engine}**`,
           images: [generated.image],
@@ -1056,7 +1403,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         ai,
         payload.model || 'auto',
         payload.contents,
-        imageCapabilityInstruction
+        imageCapabilityInstruction,
+        customApis
       );
 
       const taggedPrompt = extractImageTag(result.text);
@@ -1083,7 +1431,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           hasPoseDressRef: Boolean(payload.hasPoseDressRef),
           seed: payload.seed,
           refImages,
+          customApis,
         });
+        if (generated.status === 'pending_horde') {
+          return res.status(200).json({
+            status: 'pending_horde',
+            hordeId: generated.hordeId,
+            seed: generated.seed,
+            modelUsed: generated.engine,
+          });
+        }
         return res.status(200).json({
           text: `Generated with **${generated.engine}**`,
           images: [generated.image],
@@ -1111,6 +1468,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           bodyBuild: payload.bodyBuild,
           skinTone: payload.skinTone,
           autoTranslateBangla: payload.autoTranslateBangla,
+          customApis,
         }
       );
       const generated = await generateHyperRealImage(ai, {
@@ -1131,7 +1489,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         hasPoseDressRef: Boolean(payload.hasPoseDressRef),
         seed: payload.seed,
         refImages,
+        customApis,
       });
+      if (generated.status === 'pending_horde') {
+        return res.status(200).json({
+          status: 'pending_horde',
+          hordeId: generated.hordeId,
+          seed: generated.seed,
+          modelUsed: generated.engine,
+        });
+      }
       return res.status(200).json({
         text: `Created with **${generated.engine}**`,
         images: [generated.image],
@@ -1241,14 +1608,20 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             identityLockMode,
             seed: baseSeed + idx,
             refImages,
+            customApis,
           })
         )
       );
 
+      const readyFrames = frames.filter((f) => f.status === 'completed' && f.image).map((f) => f.image!);
+      if (!readyFrames.length) {
+        throw new Error('Could not render Flow frames right now.');
+      }
+
       return res.status(200).json({
         status: 'completed',
         mode: 'storyboard',
-        frames: frames.map((f) => f.image),
+        frames: readyFrames,
         engineUsed: `Auto → Flow Motion (${frames[0].engine})`,
       });
     }
