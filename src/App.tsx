@@ -272,8 +272,17 @@ export default function App() {
   return (
     <div
       style={desktopZoom !== 1 ? ({ zoom: desktopZoom, height: `${100 / desktopZoom}vh` } as React.CSSProperties) : undefined}
-      className={`h-screen flex overflow-hidden ${isDesktopView && viewportWidth < 900 ? 'min-w-[960px]' : ''} ${darkMode ? 'bg-[#131314] text-[#E3E3E3]' : 'bg-white text-zinc-900'}`}
+      className={`relative h-screen flex overflow-hidden ${isDesktopView && viewportWidth < 900 ? 'min-w-[960px]' : ''} ${darkMode ? 'bg-[#07090F] text-[#ECEFF6]' : 'bg-[#F4F7FB] text-zinc-900'}`}
     >
+      {/* Ambient Aurora Mesh Background */}
+      {darkMode && (
+        <div className="pointer-events-none fixed inset-0 overflow-hidden z-0">
+          <div className="absolute -top-36 -left-24 w-96 h-96 rounded-full bg-[#38BDF8]/12 blur-[110px]" />
+          <div className="absolute top-1/3 -right-28 w-96 h-96 rounded-full bg-[#A855F7]/12 blur-[120px]" />
+          <div className="absolute -bottom-36 left-1/3 w-96 h-96 rounded-full bg-[#2DD4BF]/10 blur-[115px]" />
+        </div>
+      )}
+
       <Sidebar
         isOpen={sidebarOpen} isDesktopView={isDesktopView} onCloseMobile={() => setSidebarOpen(false)}
         user={user} mode={mode} onSelectMode={setMode} sessions={sessions} activeSessionId={activeSessionId}
@@ -286,18 +295,23 @@ export default function App() {
         darkMode={darkMode} onToggleDarkMode={() => setDarkMode((d) => !d)} galleryCount={galleryItems.length + flowHistory.length}
       />
 
-      <main className="flex-1 flex flex-col min-w-0">
-        <header className={`safe-top min-h-[58px] px-4 pb-2 flex items-center justify-between border-b shrink-0 ${darkMode ? 'border-[#333537]/60' : 'border-zinc-200'}`}>
+      <main className="relative z-10 flex-1 flex flex-col min-w-0">
+        <header className={`safe-top min-h-[62px] px-4 pb-2 flex items-center justify-between border-b shrink-0 ${darkMode ? 'triflow-glass border-white/10' : 'bg-white/80 backdrop-blur-xl border-zinc-200'}`}>
           <div className="flex items-center gap-2.5">
-            <button onClick={() => setSidebarOpen((o) => !o)} className="p-2 rounded-full hover:bg-black/10 dark:hover:bg-white/10 transition"><Menu className="w-5 h-5" /></button>
-            <TriFlowLogo className="w-7 h-7" />
-            <span className="font-display font-medium text-base">
-              {mode === 'whisk' ? 'TriFlow • Whisk' : mode === 'flow' ? 'TriFlow • Flow' : mode === 'gallery' ? 'TriFlow • Gallery' : 'TriFlow AI'}
-            </span>
+            <button onClick={() => setSidebarOpen((o) => !o)} className="p-2 rounded-xl hover:bg-white/10 transition"><Menu className="w-5 h-5" /></button>
+            <TriFlowLogo className="w-8 h-8 drop-shadow-[0_0_10px_rgba(56,189,248,0.35)]" />
+            <div className="flex items-center gap-2">
+              <span className="font-display font-bold text-base tracking-tight gemini-gradient-text">
+                {mode === 'whisk' ? 'TriFlow • Whisk' : mode === 'flow' ? 'TriFlow • Flow' : mode === 'gallery' ? 'TriFlow • Gallery' : 'TriFlow AI'}
+              </span>
+              <span className="hidden sm:inline-block text-[9px] font-semibold tracking-widest uppercase px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-zinc-400">
+                Studio
+              </span>
+            </div>
           </div>
 
           <div className="flex items-center gap-2">
-            <button onClick={toggleViewMode} className={`px-3 py-1.5 rounded-full text-xs font-medium border flex items-center gap-1.5 transition ${isDesktopView ? 'bg-[#8AB4F8]/20 text-[#8AB4F8] border-[#8AB4F8]/50' : darkMode ? 'border-[#333537] text-zinc-300' : 'border-zinc-300 text-zinc-700'}`}>
+            <button onClick={toggleViewMode} className={`px-3 py-1.5 rounded-full text-xs font-medium border flex items-center gap-1.5 transition ${isDesktopView ? 'bg-[#38BDF8]/15 text-[#38BDF8] border-[#38BDF8]/45' : darkMode ? 'bg-white/5 border-white/10 text-zinc-300 hover:bg-white/10' : 'border-zinc-300 text-zinc-700'}`}>
               {isDesktopView ? <><Monitor className="w-3.5 h-3.5" /> Desktop</> : <><Smartphone className="w-3.5 h-3.5" /> Mobile</>}
             </button>
           </div>
@@ -359,7 +373,7 @@ export default function App() {
                 <h2 className="text-sm font-medium text-teal-300 flex items-center gap-1.5"><Film className="w-4 h-4" /> Flow Videos ({flowHistory.length})</h2>
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
                   {flowHistory.map((v) => (
-                    <div key={v.id} className="rounded-2xl border border-[#333537] bg-[#1E1F20] overflow-hidden">
+                    <div key={v.id} className="rounded-2xl border border-white/10 triflow-card overflow-hidden">
                       <video src={v.videoUrl} controls className="w-full h-44 object-cover bg-black" />
                       <div className="p-2.5 text-xs truncate text-zinc-300">{v.prompt}</div>
                     </div>
@@ -373,7 +387,7 @@ export default function App() {
             ) : (
               <div className={`grid gap-4 ${isDesktopView ? 'grid-cols-4' : 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4'}`}>
                 {galleryItems.map((item) => (
-                  <div key={item.id} className={`rounded-2xl border overflow-hidden flex flex-col ${darkMode ? 'bg-[#1E1F20] border-[#333537]' : 'bg-white border-zinc-200'}`}>
+                  <div key={item.id} className={`rounded-2xl border overflow-hidden flex flex-col ${darkMode ? 'triflow-card border-white/10' : 'bg-white border-zinc-200'}`}>
                     <button onClick={() => setLightboxItem(item)} className="relative block w-full aspect-square group">
                       <img src={item.image.previewUrl} alt={item.title} className="w-full h-full object-cover" />
                       <span className="absolute top-2 right-2 p-1.5 rounded-full bg-black/60 text-white"><ZoomIn className="w-3.5 h-3.5" /></span>
