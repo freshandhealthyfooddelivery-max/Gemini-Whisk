@@ -92,7 +92,8 @@ export function ChatView({
   const [attachments, setAttachments] = useState<ImageAttachment[]>([]);
   const [lockedPerson, setLockedPerson] = useState<ImageAttachment | null>(null);
   const [poseDressRef, setPoseDressRef] = useState<ImageAttachment | null>(null);
-  const [identityLockMode, setIdentityLockMode] = useState<IdentityLockMode>('body-and-face');
+  // Default Lock OFF so normal images NEVER auto-lock!
+  const [identityLockMode, setIdentityLockMode] = useState<IdentityLockMode>('off');
 
   const [cameraBody, setCameraBody] = useState('auto');
   const [lightingPreset, setLightingPreset] = useState('auto');
@@ -129,6 +130,7 @@ export function ChatView({
   const topMenuRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const prevSessionIdRef = useRef<string | null>(session?.id ?? null);
 
   const messages = session?.messages ?? [];
   const firstName = user?.displayName?.split(' ')[0] || 'Creator';
@@ -136,6 +138,18 @@ export function ChatView({
   const currentUnifiedModel = isImageGenMode ? imageModel : chatModel;
   const currentModelLabel = getModelDisplayLabel(currentUnifiedModel);
   const companies = getModelCompanies();
+
+  // Clear temporary locks & attachments when starting a New Chat or switching sessions
+  useEffect(() => {
+    const nextId = session?.id ?? null;
+    if (prevSessionIdRef.current !== null && nextId !== prevSessionIdRef.current) {
+      setLockedPerson(null);
+      setPoseDressRef(null);
+      setAttachments([]);
+      setIdentityLockMode('off');
+    }
+    prevSessionIdRef.current = nextId;
+  }, [session?.id]);
 
   const adjustHeight = (el: HTMLTextAreaElement | null, maxPx: number) => {
     if (!el) return;
@@ -233,7 +247,7 @@ export function ChatView({
     URL.revokeObjectURL(url);
   };
 
-  const buildProCamera = (hasPoseDress: boolean): ProCameraOptions => ({
+  const buildProCamera = (hasPoseDress: boolean, lockThisTurn: boolean): ProCameraOptions => ({
     cameraBody,
     lightingPreset,
     shotFraming,
@@ -242,7 +256,7 @@ export function ChatView({
     skinTone,
     guidanceScale,
     negativePrompt: negativePrompt.trim() || undefined,
-    identityLockMode,
+    identityLockMode: lockThisTurn ? identityLockMode : 'off',
     hasPoseDressRef: hasPoseDress,
     autoTranslateBangla,
   });
@@ -253,6 +267,7 @@ export function ChatView({
     promptImages: ImageAttachment[];
     useImageGen: boolean;
     hasPoseDress: boolean;
+    lockThisTurn: boolean;
   }) => {
     abortRef.current?.abort();
     const controller = new AbortController();
@@ -261,7 +276,7 @@ export function ChatView({
     const userMsg: ChatMessage = {
       id: crypto.randomUUID(),
       role: 'user',
-      text: params.promptText || 'Create photo preserving locked person identity',
+      text: params.promptText || 'Create photo',
       images: params.promptImages.length ? params.promptImages : undefined,
       timestamp: Date.now(),
     };
@@ -269,7 +284,7 @@ export function ChatView({
     const initialModelMsg: ChatMessage = {
       id: modelMsgId,
       role: 'model',
-      text: params.useImageGen ? `Creating ${variations}x ${resolutionTier} real-life photo...` : 'Thinking...',
+      text: params.useImageGen ? `Creating ${variations}x ${resolutionTier} photo...` : 'Thinking...',
       timestamp: Date.now(),
       modelUsed: params.useImageGen ? imageModel : chatModel,
     };
@@ -278,25 +293,29 @@ export function ChatView({
     onUpdateMessages([...baseMessages, initialModelMsg], userMsg.text);
     setIsSending(true);
 
-    const proCamera = buildProCamera(params.hasPoseDress);
+    const proCamera = buildProCamera(params.hasPoseDress, params.lockThisTurn);
+
+    // CRITICAL FIX: ONLY reuse seedInput if lockSeed is explicitly ON! Otherwise always fresh random!
+    const activeSeed =
+      lockSeed && seedInput.trim() !== '' && !Number.isNaN(Number(seedInput))
+        ? Number(seedInput)
+        : undefined;
 
     try {
-      const baseSeed = seedInput.trim() !== '' && !Number.isNaN(Number(seedInput)) ? Number(seedInput) : undefined;
       if (params.useImageGen) {
         const results = await Promise.all(
           Array.from({ length: variations }).map((_, idx) =>
             generateChatImage({
               apiKey, model: imageModel, prompt: userMsg.text, attachments: params.promptImages,
               aspectRatio, resolutionTier, realismMode, cameraPreset, proCamera,
-              seed: baseSeed !== undefined ? baseSeed + idx : undefined,
-              strictLock: params.promptImages.length > 0 && identityLockMode !== 'off',
+              seed: activeSeed !== undefined ? activeSeed + idx : undefined,
+              strictLock: params.lockThisTurn && params.promptImages.length > 0,
               signal: controller.signal,
             })
           )
         );
         const allImages = results.flatMap((r) => r.images);
         const primarySeed = results[0]?.seed;
-        if (primarySeed !== undefined && !lockSeed) onChangeSeedInput(String(primarySeed));
         onUpdateMessages([
           ...baseMessages,
           {
@@ -313,11 +332,11 @@ export function ChatView({
         const result = await streamGeminiChat({
           apiKey, model: chatModel, history: params.historyPrefix, prompt: userMsg.text,
           attachments: params.promptImages, systemInstruction: activeGem.systemInstruction,
-          imageModel, aspectRatio, resolutionTier, realismMode, cameraPreset, proCamera, seed: baseSeed,
+          imageModel, aspectRatio, resolutionTier, realismMode, cameraPreset, proCamera,
+          seed: activeSeed,
           signal: controller.signal,
           onChunk: (partial) => onUpdateMessages([...baseMessages, { ...initialModelMsg, text: partial }]),
         });
-        if (result.seed !== undefined && !lockSeed) onChangeSeedInput(String(result.seed));
         onUpdateMessages([
           ...baseMessages,
           {
@@ -347,14 +366,14 @@ export function ChatView({
 
   const handleSend = async (overridePrompt?: string, overrideImageMode?: boolean) => {
     const text = (overridePrompt ?? input).trim();
-    const lockActive = identityLockMode !== 'off';
+    const lockActive = identityLockMode !== 'off' && Boolean(lockedPerson);
     const combinedImages: ImageAttachment[] = [];
     if (lockActive && lockedPerson) combinedImages.push(lockedPerson);
     if (lockActive && poseDressRef) combinedImages.push(poseDressRef);
     combinedImages.push(...attachments);
 
     const hasPoseDress = Boolean(lockActive && lockedPerson && poseDressRef);
-    const useImageGen = overrideImageMode ?? (isImageGenMode || Boolean(lockActive && lockedPerson));
+    const useImageGen = overrideImageMode ?? (isImageGenMode || lockActive);
 
     if ((!text && combinedImages.length === 0) || isSending) return;
 
@@ -369,6 +388,7 @@ export function ChatView({
       promptImages: combinedImages,
       useImageGen,
       hasPoseDress,
+      lockThisTurn: lockActive,
     });
   };
 
@@ -386,13 +406,15 @@ export function ChatView({
     const nextImgs = [...editDraftImages];
     const nextMsg = messages[msgIndex + 1];
     const wasImg = Boolean(nextMsg?.images?.length) || isImageGenMode;
+    const lockActive = identityLockMode !== 'off' && nextImgs.length > 0;
     setEditingMsgId(null);
     await executePrompt({
       historyPrefix,
       promptText: nextText,
       promptImages: nextImgs,
       useImageGen: wasImg,
-      hasPoseDress: Boolean(identityLockMode !== 'off' && lockedPerson && poseDressRef),
+      hasPoseDress: Boolean(lockActive && lockedPerson && poseDressRef),
+      lockThisTurn: lockActive,
     });
   };
 
@@ -401,12 +423,15 @@ export function ChatView({
     const prevUser = messages[prevUserIndex];
     if (!prevUser || prevUser.role !== 'user') return;
     const wasImage = Boolean(messages[modelMsgIndex]?.images?.length) || isImageGenMode;
+    const imgs = prevUser.images ?? [];
+    const lockActive = identityLockMode !== 'off' && imgs.length > 0;
     await executePrompt({
       historyPrefix: messages.slice(0, prevUserIndex),
       promptText: prevUser.text,
-      promptImages: prevUser.images ?? [],
+      promptImages: imgs,
       useImageGen: wasImage,
-      hasPoseDress: Boolean(identityLockMode !== 'off' && lockedPerson && poseDressRef),
+      hasPoseDress: Boolean(lockActive && lockedPerson && poseDressRef),
+      lockThisTurn: lockActive,
     });
   };
 
@@ -570,12 +595,11 @@ export function ChatView({
         )}
       </div>
 
-      {/* CHAT FEED OR NEW LUXURY CENTERPIECE HERO */}
+      {/* CHAT FEED OR CENTERPIECE HERO */}
       <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4">
         <div className="max-w-3xl mx-auto">
           {messages.length === 0 ? (
             <div className="pt-4 sm:pt-8 pb-6 space-y-6">
-              {/* Centered Floating Orbital Prism Hero */}
               <div className="text-center space-y-3">
                 <div className="inline-flex relative items-center justify-center">
                   <div className="absolute inset-0 rounded-full bg-gradient-to-tr from-[#38BDF8]/30 via-[#A855F7]/30 to-[#2DD4BF]/30 blur-2xl scale-150 pointer-events-none" />
@@ -590,11 +614,10 @@ export function ChatView({
                     Create limits-free, <span className="gemini-gradient-text">{firstName}</span>
                   </h1>
                   <p className="text-xs sm:text-sm text-zinc-400 mt-1.5 max-w-md mx-auto">
-                    7-Engine Auto-Router • 100% Person Identity Lock • Pro Camera Optics
+                    7-Engine Auto-Router • Strict Manual Mode • Pro Camera &amp; Lock
                   </p>
                 </div>
 
-                {/* Quick 3-Studio Launch Pills */}
                 <div className="flex items-center justify-center gap-2 pt-1">
                   <button
                     onClick={() => setIsImageGenMode((v) => !v)}
@@ -621,7 +644,6 @@ export function ChatView({
                 </div>
               </div>
 
-              {/* Elevated Glassmorphic Starter Cards */}
               <div className={`grid gap-3 ${isDesktopView ? 'grid-cols-3' : 'grid-cols-1 sm:grid-cols-3'}`}>
                 {STARTER_PROMPTS.map((item) => (
                   <button
@@ -794,7 +816,15 @@ export function ChatView({
                   <div className="relative flex items-center gap-1.5 px-2 py-1 rounded-2xl bg-amber-500/15 border border-amber-500/40">
                     <img onClick={() => onOpenLightbox({ image: lockedPerson, title: 'Locked Main Person' })} src={lockedPerson.previewUrl} alt="Locked" className="w-9 h-9 rounded-xl object-cover cursor-pointer" />
                     <span className="text-[10px] text-amber-200 font-semibold flex items-center gap-1"><Lock className="w-3 h-3" /> Person</span>
-                    <button onClick={() => setLockedPerson(null)} className="w-4 h-4 rounded-full bg-black text-white flex items-center justify-center"><X className="w-2.5 h-2.5" /></button>
+                    <button
+                      onClick={() => {
+                        setLockedPerson(null);
+                        if (!poseDressRef) setIdentityLockMode('off');
+                      }}
+                      className="w-4 h-4 rounded-full bg-black text-white flex items-center justify-center"
+                    >
+                      <X className="w-2.5 h-2.5" />
+                    </button>
                   </div>
                 )}
                 {lockActive && poseDressRef && (
@@ -978,73 +1008,9 @@ export function ChatView({
               </div>
             )}
 
-            {/* GEMINI-STYLE AUTO-GROWING TEXTAREA BOARD */}
             <textarea
               ref={mainTextareaRef}
               rows={1}
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSend(); } }}
-              placeholder={
-                lockActive && lockedPerson
-                  ? 'Describe new outfit, accessories, pose, body language or scene...'
-                  : isImageGenMode
-                  ? 'Describe the real photo you want...'
-                  : 'Ask TriFlow AI...'
-              }
-              className="w-full bg-transparent px-2 py-1.5 text-sm leading-relaxed outline-none resize-none overflow-y-auto placeholder:text-zinc-500 max-h-[220px]"
-            />
-
-            {/* MINIMAL CLEAN ACTION BAR */}
-            <div className="flex items-center justify-between gap-2 pt-2">
-              <div className="flex items-center gap-1">
-                <button onClick={() => fileRef.current?.click()} className="p-2 rounded-full hover:bg-white/10 text-zinc-400 hover:text-white" title="Attach image">
-                  <ImagePlus className="w-4 h-4" />
-                </button>
-                <button onClick={handleVoiceInput} className={`p-2 rounded-full transition ${listening ? 'bg-red-500/20 text-red-400 animate-pulse' : 'hover:bg-white/10 text-zinc-400 hover:text-white'}`} title="Voice input">
-                  <Mic className="w-4 h-4" />
-                </button>
-                <button
-                  onClick={() => setTemplatesOpen((t) => !t)}
-                  className={`p-2 rounded-full transition ${templatesOpen ? 'bg-purple-500/20 text-purple-300' : 'hover:bg-white/10 text-zinc-400 hover:text-white'}`}
-                  title="Quick Prompt Templates"
-                >
-                  <BookOpen className="w-4 h-4" />
-                </button>
-                <button
-                  onClick={() => setToolsOpen((s) => !s)}
-                  className={`p-2 rounded-full transition relative ${toolsOpen || isImageGenMode || (lockActive && lockedPerson) ? 'bg-[#38BDF8]/20 text-[#38BDF8]' : 'hover:bg-white/10 text-zinc-400 hover:text-white'}`}
-                  title="Pro Camera, Person Lock & AI Tools"
-                >
-                  <SlidersHorizontal className="w-4 h-4" />
-                  {(isImageGenMode || (lockActive && lockedPerson)) && <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-amber-400" />}
-                </button>
-                {(isImageGenMode || (lockActive && lockedPerson)) && (
-                  <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-[#38BDF8]/15 text-[#38BDF8] font-medium border border-[#38BDF8]/30">
-                    {lockActive && lockedPerson ? (poseDressRef ? 'Locked + Pose/Dress' : 'Person Locked') : 'Photo Mode'}
-                  </span>
-                )}
-              </div>
-
-              {isSending ? (
-                <button onClick={handleStop} title="Stop" className="p-2.5 rounded-full bg-red-500/20 text-red-300 border border-red-500/40"><Square className="w-4 h-4 fill-current" /></button>
-              ) : (
-                <button
-                  onClick={() => handleSend()}
-                  disabled={!input.trim() && !(lockActive && lockedPerson) && attachments.length === 0}
-                  className="p-2.5 rounded-full gemini-sparkle-bg text-white shadow-lg shadow-sky-500/25 hover:opacity-95 disabled:opacity-35 transition"
-                >
-                  <Send className="w-4 h-4" />
-                </button>
-              )}
-            </div>
-          </div>
-
-          <p className="text-[11px] text-center text-zinc-500 mt-2">
-            TriFlow AI Studio • Created by <span className="font-semibold text-[#38BDF8]">NAHIM</span>
-          </p>
-        </div>
-      </div>
-    </div>
-  );
-}
+              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shift
