@@ -8,7 +8,7 @@
     overscroll-behavior: none;
   }
 
-  h1, h2, .font-display {
+  h1, h2, h3, .font-display {
     font-family: 'Outfit', 'Inter', system-ui, sans-serif;
   }
 }
@@ -22,19 +22,42 @@
 }
 
 .gemini-gradient-text {
-  background: linear-gradient(80deg, #38bdf8 0%, #818cf8 38%, #c084fc 70%, #2dd4bf 100%);
+  background: linear-gradient(95deg, #38bdf8 0%, #818cf8 34%, #e879f9 68%, #2dd4bf 100%);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
 }
 
 .gemini-sparkle-bg {
-  background: linear-gradient(135deg, #2563eb 0%, #9333ea 52%, #0d9488 100%);
+  background: linear-gradient(135deg, #0ea5e9 0%, #7c3aed 52%, #14b8a6 100%);
 }
 
 .triflow-glass {
-  background: rgba(24, 26, 32, 0.85);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+  background: rgba(13, 17, 29, 0.82);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+}
+
+.triflow-card {
+  background: linear-gradient(145deg, rgba(22, 27, 44, 0.78) 0%, rgba(12, 15, 25, 0.92) 100%);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+.triflow-composer-glow:focus-within {
+  box-shadow: 0 0 36px -10px rgba(56, 189, 248, 0.45), 0 0 22px -12px rgba(192, 132, 252, 0.45);
+}
+
+@keyframes triflowFloat {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+.animate-triflow-float {
+  animation: triflowFloat 4.5s ease-in-out infinite;
 }
 
 ::-webkit-scrollbar {
@@ -45,9 +68,9 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(155, 161, 166, 0.22);
+  background: rgba(148, 163, 184, 0.22);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(155, 161, 166, 0.45);
+  background: rgba(148, 163, 184, 0.45);
 }
