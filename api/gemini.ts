@@ -32,7 +32,7 @@ function setCors(res: VercelResponse) {
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Gemini-Key');
 }
 
-async function fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs = 20000): Promise<Response> {
+async function fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs = 18000): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -298,7 +298,7 @@ function extractImageTag(text: string): string | null {
   return m ? m[1].trim() : null;
 }
 
-async function callGroqText(contents: unknown, systemInstruction?: string, exactModel?: string) {
+async function callGroqText(contents: unknown, systemInstruction?: string, exactModel?: string, timeoutMs = 10000) {
   const apiKey = process.env.GROQ_API_KEY?.trim();
   if (!apiKey) {
     if (exactModel) throw new Error('Missing GROQ_API_KEY in Vercel.');
@@ -321,10 +321,11 @@ async function callGroqText(contents: unknown, systemInstruction?: string, exact
           headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
           body: JSON.stringify({ model, messages: safeMsgs, max_tokens: 2048 }),
         },
-        14000
+        timeoutMs
       );
       if (!res.ok) {
         lastErr = `Groq ${model} (${res.status})`;
+        if (res.status === 401) break;
         continue;
       }
       const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
@@ -338,8 +339,13 @@ async function callGroqText(contents: unknown, systemInstruction?: string, exact
   return null;
 }
 
-async function callOvhText(contents: unknown, systemInstruction?: string, exactModel?: string) {
+async function callOvhText(contents: unknown, systemInstruction?: string, exactModel?: string, timeoutMs = 12000) {
   const apiKey = process.env.OVH_AI_API_KEY?.trim();
+  if (!apiKey) {
+    if (exactModel) throw new Error('Missing OVH_AI_API_KEY in Vercel.');
+    return null;
+  }
+
   const defaults = [
     'Meta-Llama-3_3-70B-Instruct',
     'Qwen2.5-VL-72B-Instruct',
@@ -354,20 +360,21 @@ async function callOvhText(contents: unknown, systemInstruction?: string, exactM
   for (const model of candidates) {
     try {
       const safeMsgs = model.includes('VL') ? messages : stripImagesFromOpenAIMessages(messages);
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
-
       const res = await fetchWithTimeout(
         'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions',
         {
           method: 'POST',
-          headers,
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${apiKey}`,
+          },
           body: JSON.stringify({ model, messages: safeMsgs, max_tokens: 2048 }),
         },
-        16000
+        timeoutMs
       );
       if (!res.ok) {
         lastErr = `OVHcloud ${model} (${res.status})`;
+        if (res.status === 401 || res.status === 403) break;
         continue;
       }
       const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
@@ -381,7 +388,7 @@ async function callOvhText(contents: unknown, systemInstruction?: string, exactM
   return null;
 }
 
-async function callOpenRouterText(contents: unknown, systemInstruction?: string, exactModel?: string) {
+async function callOpenRouterText(contents: unknown, systemInstruction?: string, exactModel?: string, timeoutMs = 12000) {
   const apiKey = process.env.OPENROUTER_API_KEY?.trim();
   if (!apiKey) {
     if (exactModel) throw new Error('Missing OPENROUTER_API_KEY in Vercel.');
@@ -413,10 +420,11 @@ async function callOpenRouterText(contents: unknown, systemInstruction?: string,
           },
           body: JSON.stringify({ model, messages, max_tokens: 2048 }),
         },
-        16000
+        timeoutMs
       );
       if (!res.ok) {
         lastErr = `OpenRouter ${model} (${res.status})`;
+        if (res.status === 401) break;
         continue;
       }
       const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
@@ -430,7 +438,7 @@ async function callOpenRouterText(contents: unknown, systemInstruction?: string,
   return null;
 }
 
-async function callCloudflareText(contents: unknown, systemInstruction?: string, exactModel?: string) {
+async function callCloudflareText(contents: unknown, systemInstruction?: string, exactModel?: string, timeoutMs = 12000) {
   const accountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim();
   const apiToken = process.env.CLOUDFLARE_API_TOKEN?.trim();
   if (!accountId || !apiToken) {
@@ -451,10 +459,11 @@ async function callCloudflareText(contents: unknown, systemInstruction?: string,
           headers: { Authorization: `Bearer ${apiToken}`, 'Content-Type': 'application/json' },
           body: JSON.stringify({ messages, max_tokens: 2048 }),
         },
-        15000
+        timeoutMs
       );
       if (!res.ok) {
         lastErr = `Cloudflare ${model} (${res.status})`;
+        if (res.status === 401 || res.status === 403) break;
         continue;
       }
       const data = (await res.json()) as {
@@ -483,7 +492,7 @@ async function callCustomTextApi(api: CustomApiPayload, contents: unknown, syste
         headers,
         body: JSON.stringify({ model: api.modelId.trim(), messages, max_tokens: 2048 }),
       },
-      16000
+      12000
     );
     if (!res.ok) {
       if (strict) throw new Error(`Custom ${api.name} (${res.status})`);
@@ -511,7 +520,60 @@ async function generateTextWithFallback(
   customApis: CustomApiPayload[] = []
 ): Promise<{ text: string; modelUsed: string }> {
   const choice = primaryModel || 'auto';
+  const geminiChain = ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'];
 
+  // ১) কোম্পানি-ভিত্তিক Auto রুট (অন্য কোম্পানিতে যাবে না)
+  if (choice === 'auto:company:google:chat') {
+    if (!ai) throw new Error('Missing GEMINI_API_KEY in Vercel.');
+    let gemErr: unknown;
+    for (const model of geminiChain) {
+      try {
+        const response = await ai.models.generateContent({
+          model,
+          contents: contents as never,
+          config: systemInstruction ? { systemInstruction } : undefined,
+        });
+        if (response.text) return { text: response.text, modelUsed: `Google Auto → ${model}` };
+      } catch (err) {
+        gemErr = err;
+      }
+    }
+    throw gemErr instanceof Error ? gemErr : new Error('All Google Gemini chat models are busy.');
+  }
+
+  if (choice === 'auto:company:groq') {
+    const g = await callGroqText(contents, systemInstruction);
+    if (g) return { text: g.text, modelUsed: `Groq Auto → ${g.modelUsed}` };
+    throw new Error('All Groq models are busy or missing GROQ_API_KEY.');
+  }
+
+  if (choice === 'auto:company:ovh') {
+    const v = await callOvhText(contents, systemInstruction);
+    if (v) return { text: v.text, modelUsed: `OVH Auto → ${v.modelUsed}` };
+    throw new Error('All OVHcloud models are busy or missing OVH_AI_API_KEY.');
+  }
+
+  if (choice === 'auto:company:openrouter') {
+    const o = await callOpenRouterText(contents, systemInstruction);
+    if (o) return { text: o.text, modelUsed: `OpenRouter Auto → ${o.modelUsed}` };
+    throw new Error('All OpenRouter free models are currently busy.');
+  }
+
+  if (choice === 'auto:company:cloudflare:chat') {
+    const cf = await callCloudflareText(contents, systemInstruction);
+    if (cf) return { text: cf.text, modelUsed: `Cloudflare Auto → ${cf.modelUsed}` };
+    throw new Error('All Cloudflare chat models are busy.');
+  }
+
+  if (choice === 'auto:company:custom:text') {
+    for (const api of customApis.filter((a) => a.kind === 'text')) {
+      const cRes = await callCustomTextApi(api, contents, systemInstruction, false);
+      if (cRes) return { text: cRes.text, modelUsed: `Custom Auto → ${cRes.modelUsed}` };
+    }
+    throw new Error('All enabled Custom Text APIs failed.');
+  }
+
+  // ২) একদম নির্দিষ্ট ম্যানুয়াল মডেল
   if (choice !== 'auto') {
     if (choice.startsWith('custom:text:')) {
       const id = choice.replace('custom:text:', '');
@@ -553,9 +615,8 @@ async function generateTextWithFallback(
     }
   }
 
-  const geminiChain = ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'];
+  // ৩) গ্লোবাল Auto (সব কোম্পানি মিলিয়ে)
   let lastError: unknown;
-
   if (ai) {
     for (const model of geminiChain) {
       try {
@@ -569,6 +630,8 @@ async function generateTextWithFallback(
         }
       } catch (err) {
         lastError = err;
+        const msg = err instanceof Error ? err.message : '';
+        if (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')) break;
       }
     }
   }
@@ -624,7 +687,7 @@ async function callCloudflareImage(params: {
     form.append('height', String(params.height));
     form.append('seed', String(params.seed));
     form.append('guidance', String(guidance));
-    if (isFlux2Dev) form.append('steps', '25');
+    if (isFlux2Dev) form.append('steps', '16');
 
     if (params.refImages?.length) {
       params.refImages.slice(0, 4).forEach((img, idx) => {
@@ -641,7 +704,7 @@ async function callCloudflareImage(params: {
     );
   } else {
     const jsonBody = isSchnell
-      ? { prompt: params.prompt, steps: 8 }
+      ? { prompt: params.prompt, steps: 6 }
       : { prompt: params.prompt, width: params.width, height: params.height, seed: params.seed };
 
     res = await fetchWithTimeout(
@@ -703,7 +766,7 @@ async function callPollinationsImage(params: {
     const editRes = await fetchWithTimeout(
       'https://gen.pollinations.ai/v1/images/edits',
       { method: 'POST', headers: { Authorization: `Bearer ${apiKey}` }, body: form },
-      25000
+      24000
     );
 
     if (!editRes.ok) {
@@ -767,7 +830,7 @@ async function callAiHordeStart(params: {
     params: {
       width: round64(params.width),
       height: round64(params.height),
-      steps: isSchnell ? 4 : 25,
+      steps: isSchnell ? 4 : 20,
       cfg_scale: isSchnell ? 1 : 6.5,
       seed: String(params.seed),
       n: 1,
@@ -790,7 +853,7 @@ async function callAiHordeStart(params: {
       },
       body: JSON.stringify(body),
     },
-    12000
+    10000
   );
 
   if (!res.ok) {
@@ -801,12 +864,10 @@ async function callAiHordeStart(params: {
   const data = (await res.json()) as { id?: string };
   if (!data.id) throw new Error('AI Horde did not return a job id.');
 
-  for (let i = 0; i < 4; i++) {
-    await new Promise((r) => setTimeout(r, 2500));
-    const checked = await checkAiHordeStatus(data.id);
-    if (checked.status === 'completed' && checked.image) {
-      return { status: 'completed' as const, image: checked.image, hordeId: data.id };
-    }
+  await new Promise((r) => setTimeout(r, 1500));
+  const checked = await checkAiHordeStatus(data.id);
+  if (checked.status === 'completed' && checked.image) {
+    return { status: 'completed' as const, image: checked.image, hordeId: data.id };
   }
 
   return { status: 'pending_horde' as const, hordeId: data.id };
@@ -866,7 +927,7 @@ async function callCustomImageApi(api: CustomApiPayload, prompt: string, width: 
         response_format: 'b64_json',
       }),
     },
-    24000
+    22000
   );
   if (!res.ok) throw new Error(`Custom ${api.name} (${res.status})`);
 
@@ -926,57 +987,63 @@ async function synthesizeFluxPrompt(
     if (options.hasPoseDressRef) {
       identityRule =
         mode === 'face-custom-body'
-          ? 'Start with: "Keep the EXACT face, eyes, nose, eyebrows, lips, and facial identity of the person in the first reference image (image 1) 100% unchanged. Transfer ONLY the outfit, accessories, pose, and body language from the second reference image (image 2) onto the person from image 1."'
-          : 'Start with: "Keep the EXACT person (100% identical face, facial identity, body proportions, and natural build) from the first reference image (image 1) completely unchanged. Transfer ONLY the exact dress, accessories, pose, and body language from the second reference image (image 2) onto the exact person from image 1."';
+          ? 'Keep the EXACT face, eyes, nose, eyebrows, lips, and facial identity of the person in the first reference image (image 1) 100% unchanged. Transfer ONLY the outfit, accessories, pose, and body language from the second reference image (image 2) onto the person from image 1.'
+          : 'Keep the EXACT person (100% identical face, facial identity, body proportions, and natural build) from the first reference image (image 1) completely unchanged. Transfer ONLY the exact dress, accessories, pose, and body language from the second reference image (image 2) onto the exact person from image 1.';
     } else if (mode === 'body-and-face') {
       identityRule =
-        'Start with: "Keep the EXACT person from the first reference image (image 1)—preserving their 100% identical face AND exact natural body proportions—completely unchanged, changing ONLY their outfit, accessories, pose, body language, and scene as requested."';
+        'Keep the EXACT person from the first reference image (image 1)—preserving their 100% identical face AND exact natural body proportions—completely unchanged, changing ONLY their outfit, accessories, pose, body language, and scene as requested.';
     } else if (mode === 'face-custom-body') {
       identityRule =
-        'Start with: "Preserve the 100% EXACT face, facial bone structure, eyes, nose, lips, and identity of the person in the first reference image (image 1) completely unchanged without morphing into anyone else, while adjusting body build, skin clarity/tone, dress, pose, and scene as instructed."';
+        'Preserve the 100% EXACT face, facial bone structure, eyes, nose, lips, and identity of the person in the first reference image (image 1) completely unchanged without morphing into anyone else, while adjusting body build, skin clarity/tone, dress, pose, and scene as instructed.';
     } else if (mode === 'full-person') {
       identityRule =
-        'Start with: "Keep the exact person, face, hairstyle, body, and exact outfit from the first reference image (image 1) completely unchanged, placing them naturally into the requested scene."';
+        'Keep the exact person, face, hairstyle, body, and exact outfit from the first reference image (image 1) completely unchanged, placing them naturally into the requested scene.';
     }
   }
 
-  if (options.autoTranslateBangla === false) {
-    return [framingText, identityRule.replace(/^Start with:\s*"|"/g, ''), bodySkinText, rawText]
+  // ইংরেজি প্রম্পট হলে LLM-এ পাঠিয়ে অযথা সময় নষ্ট করবে না (0ms ফাস্ট মোড!)
+  const hasNonAscii = /[^\x00-\x7F]/.test(rawText);
+  if (options.autoTranslateBangla === false || (!hasNonAscii && rawText.length > 0)) {
+    return [framingText, identityRule, bodySkinText, rawText]
       .filter(Boolean)
       .join('. ')
       .slice(0, 1200);
   }
 
-  try {
-    const negNote = options.negativePrompt?.trim() ? `Avoid: ${options.negativePrompt.trim()}.` : '';
-    const res = await generateTextWithFallback(
-      ai,
-      'auto',
-      [
+  // বাংলা/নন-ASCII প্রম্পট হলে শুধু টেক্সট দিয়ে দ্রুত অনুবাদ (ছবির ভারী Base64 না পাঠিয়ে ~0.5-2s-এ শেষ হবে)
+  const negNote = options.negativePrompt?.trim() ? `Avoid: ${options.negativePrompt.trim()}.` : '';
+  const translationPrompt = [
+    {
+      role: 'user',
+      parts: [
         {
-          role: 'user',
-          parts: [
-            ...parts,
-            {
-              text: `You are a precision translator and photography director.
-Translate and structure the user's request (from Bangla, Banglish, or English) into ONE clear English image-editing/generation prompt (under 160 words).
+          text: `You are a precision translator and photography director.
+Translate and structure the user's request (from Bangla, Banglish, or English) into ONE clear English image-editing/generation prompt (under 150 words).
 RULES:
-1. ${identityRule || 'Preserve 100% of every detail the user asked for (people, age, clothing, accessories, pose, body language, objects, background, lighting).'}
+1. ${identityRule || 'Preserve 100% of every detail the user asked for.'}
 2. ${framingText ? `MANDATORY FRAMING: ${framingText}.` : ''}
-3. ${bodySkinText ? `BODY & SKIN INSTRUCTION: ${bodySkinText}.` : ''}
-4. Use "image 1" for the first attached photo and "image 2" for the second attached photo if two photos are present.
-5. ${negNote}
+3. ${bodySkinText ? `BODY & SKIN: ${bodySkinText}.` : ''}
+4. ${negNote}
+USER REQUEST: ${rawText || 'Create a realistic photograph'}
 Output ONLY the final English prompt.`,
-            },
-          ],
         },
       ],
-      undefined,
-      options.customApis
-    );
-    return res.text.trim() || rawText.slice(0, 1000);
+    },
+  ];
+
+  // প্রথমে দ্রুতগতির Groq ট্রাই, না হলে Auto
+  try {
+    const fastGroq = await callGroqText(translationPrompt, undefined, 'groq:openai/gpt-oss-20b', 5000);
+    if (fastGroq?.text) return fastGroq.text.trim();
   } catch {
-    return [framingText, bodySkinText, rawText].filter(Boolean).join('. ').slice(0, 1100);
+    // ignore
+  }
+
+  try {
+    const res = await generateTextWithFallback(ai, 'auto', translationPrompt, undefined, options.customApis);
+    return res.text.trim() || [framingText, identityRule, bodySkinText, rawText].filter(Boolean).join('. ').slice(0, 1100);
+  } catch {
+    return [framingText, identityRule, bodySkinText, rawText].filter(Boolean).join('. ').slice(0, 1100);
   }
 }
 
@@ -1039,14 +1106,20 @@ async function generateHyperRealImage(
     id === 'pollinations:klein' ||
     id === 'pollinations:kontext' ||
     id === 'pollinations:gptimage' ||
-    id.startsWith('custom:image:');
+    id.startsWith('custom:image:') ||
+    id === 'auto:company:google:image' ||
+    id === 'auto:company:cloudflare:image' ||
+    id === 'auto:company:pollinations' ||
+    id === 'auto:company:custom:image';
 
   const choice = params.modelChoice || 'auto';
-  const isManual = choice !== 'auto';
+  const isGlobalAuto = choice === 'auto';
+  const isCompanyAuto = choice.startsWith('auto:company:');
+  const isManual = !isGlobalAuto && !isCompanyAuto;
 
-  if (isManual && hasRefs && !isRefCapable(choice)) {
+  if (!isGlobalAuto && hasRefs && !isRefCapable(choice)) {
     throw new Error(
-      `আপনার সিলেক্ট করা মডেল (${choice}) রেফারেন্স ছবি / Person Lock সাপোর্ট করে না। এটি চালাতে ছবি/Lock সরান অথবা Auto / FLUX.2 / Pollinations (+Lock) সিলেক্ট করুন।`
+      `আপনার সিলেক্ট করা মডেল (${choice}) রেফারেন্স ছবি / Person Lock সাপোর্ট করে না। এটি চালাতে ছবি/Lock বন্ধ করুন অথবা Auto / FLUX.2 / Pollinations (+Lock) সিলেক্ট করুন।`
     );
   }
 
@@ -1060,15 +1133,15 @@ async function generateHyperRealImage(
   const cfChain = hasRefs
     ? [
         '@cf/black-forest-labs/flux-2-klein-9b',
-        '@cf/black-forest-labs/flux-2-dev',
         '@cf/black-forest-labs/flux-2-klein-4b',
+        '@cf/black-forest-labs/flux-2-dev',
       ]
     : [
         '@cf/black-forest-labs/flux-2-klein-9b',
-        '@cf/black-forest-labs/flux-2-dev',
-        '@cf/leonardo/phoenix-1.0',
-        '@cf/black-forest-labs/flux-2-klein-4b',
         '@cf/black-forest-labs/flux-1-schnell',
+        '@cf/black-forest-labs/flux-2-klein-4b',
+        '@cf/leonardo/phoenix-1.0',
+        '@cf/black-forest-labs/flux-2-dev',
         '@cf/leonardo/lucid-origin',
       ];
 
@@ -1091,18 +1164,31 @@ async function generateHyperRealImage(
     .filter((a) => a.kind === 'image')
     .map((a) => `custom:image:${a.id}`);
 
-  const pipeline: string[] = isManual
-    ? [choice]
-    : Array.from(
-        new Set([
-          ...googleRefModels,
-          ...cfChain,
-          ...pollinationsChain,
-          ...hordeChain,
-          ...customImgIds,
-          ...(hasRefs ? [] : ['imagen-4.0-generate-001']),
-        ])
-      );
+  let pipeline: string[] = [];
+  if (isManual) {
+    pipeline = [choice];
+  } else if (choice === 'auto:company:google:image') {
+    pipeline = hasRefs ? googleRefModels : [...googleRefModels, 'imagen-4.0-generate-001'];
+  } else if (choice === 'auto:company:cloudflare:image') {
+    pipeline = cfChain;
+  } else if (choice === 'auto:company:pollinations') {
+    pipeline = pollinationsChain;
+  } else if (choice === 'auto:company:horde') {
+    pipeline = hordeChain;
+  } else if (choice === 'auto:company:custom:image') {
+    pipeline = customImgIds;
+  } else {
+    pipeline = Array.from(
+      new Set([
+        ...googleRefModels,
+        ...cfChain,
+        ...pollinationsChain,
+        ...hordeChain,
+        ...customImgIds,
+        ...(hasRefs ? [] : ['imagen-4.0-generate-001']),
+      ])
+    );
+  }
 
   let googleErrorNote = '';
   const cfErrors: string[] = [];
@@ -1111,6 +1197,8 @@ async function generateHyperRealImage(
   let skipRemainingPaidGoogle = false;
   let skipRemainingCloudflare = false;
   let skipRemainingPollinations = false;
+
+  const labelPrefix = isManual ? '' : isCompanyAuto ? 'Company Auto → ' : 'Auto → ';
 
   for (const modelId of pipeline) {
     if (modelId.startsWith('gemini-')) {
@@ -1160,7 +1248,7 @@ async function generateHyperRealImage(
             status: 'completed' as const,
             image: imgs[0],
             seed: usedSeed,
-            engine: isManual ? modelId : `Auto → ${modelId}`,
+            engine: `${labelPrefix}${modelId}`,
           };
         }
         googleErrorNote = `${modelId}: No image returned`;
@@ -1191,7 +1279,7 @@ async function generateHyperRealImage(
             status: 'completed' as const,
             image: { mimeType: 'image/png', data: b64, previewUrl: `data:image/png;base64,${b64}` },
             seed: usedSeed,
-            engine: isManual ? modelId : `Auto → ${modelId}`,
+            engine: `${labelPrefix}${modelId}`,
           };
         }
       } catch (err) {
@@ -1216,12 +1304,12 @@ async function generateHyperRealImage(
           status: 'completed' as const,
           image: cfImg,
           seed: usedSeed,
-          engine: isManual ? `Cloudflare ${shortName}` : `Auto → Cloudflare ${shortName}`,
+          engine: `${labelPrefix}Cloudflare ${shortName}`,
         };
       } catch (err) {
         const msg = err instanceof Error ? err.message : `${modelId} failed`;
         cfErrors.push(msg);
-        if (msg.includes('(429)') || msg.includes('10,000 neurons') || msg.includes('(401)') || msg.includes('(403)')) {
+        if (msg.includes('(429)') || msg.includes('10,000 neurons') || msg.includes('(401)') || msg.includes('(403)') || msg.includes('Missing CLOUDFLARE')) {
           skipRemainingCloudflare = true;
         }
       }
@@ -1243,7 +1331,7 @@ async function generateHyperRealImage(
           status: 'completed' as const,
           image: polliImg,
           seed: usedSeed,
-          engine: isManual ? `Pollinations ${shortName}` : `Auto → Pollinations ${shortName}`,
+          engine: `${labelPrefix}Pollinations ${shortName}`,
         };
       } catch (err) {
         const msg = err instanceof Error ? err.message : `${modelId} failed`;
@@ -1264,7 +1352,7 @@ async function generateHyperRealImage(
           seed: usedSeed,
         });
         const shortName = modelId.replace('horde:', '');
-        const label = isManual ? `AI Horde (${shortName})` : `Auto → AI Horde (${shortName})`;
+        const label = `${labelPrefix}AI Horde (${shortName})`;
         if (hordeRes.status === 'completed') {
           return {
             status: 'completed' as const,
@@ -1297,7 +1385,7 @@ async function generateHyperRealImage(
           status: 'completed' as const,
           image: cImg,
           seed: usedSeed,
-          engine: isManual ? custom.name : `Auto → ${custom.name}`,
+          engine: `${labelPrefix}${custom.name}`,
         };
       } catch (err) {
         hordeErrors.push(err instanceof Error ? err.message : `${custom.name} failed`);
@@ -1307,7 +1395,12 @@ async function generateHyperRealImage(
 
   if (isManual) {
     const reason = googleErrorNote || cfErrors[0] || polliErrors[0] || hordeErrors[0] || 'Unavailable';
-    throw new Error(`ম্যানুয়াল মডেল (${choice}) কাজ করেনি: ${reason} — চাইলে অন্য মডেল বা ✨ Auto সিলেক্ট করুন।`);
+    throw new Error(`ম্যানুয়াল মডেল (${choice}) কাজ করেনি: ${reason} — চাইলে কোম্পানির Auto অথবা গ্লোবাল ✨ Auto সিলেক্ট করুন।`);
+  }
+
+  if (isCompanyAuto) {
+    const reason = googleErrorNote || cfErrors[0] || polliErrors[0] || hordeErrors[0] || 'All models busy';
+    throw new Error(`এই কোম্পানির (${choice}) সব মডেল এখন ব্যস্ত বা কোটা শেষ: ${reason}`);
   }
 
   throw new Error(
