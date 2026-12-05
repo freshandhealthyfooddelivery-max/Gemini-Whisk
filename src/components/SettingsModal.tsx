@@ -1,12 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  X, KeyRound, Check, ShieldCheck, Cloud, Download, Upload, Plus, Trash2, Plug, Power,
+  X, KeyRound, Check, ShieldCheck, Cloud, Download, Upload, Plus, Trash2, Plug, Power, RefreshCw,
 } from 'lucide-react';
 import { AspectRatio, CustomApiProvider, CustomGem, RealismStyle, ResolutionTier } from '../types';
 import {
   ASPECT_RATIOS, CAMERA_PRESETS, CHAT_MODELS, getCustomApis, IMAGE_MODELS,
   REALISM_MODES, RESOLUTION_TIERS, saveCustomApis,
 } from '../services/gemini';
+import { connectGoogleDrive } from '../lib/firebase';
+import { isGoogleDriveConnected } from '../lib/googleDrive';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -32,6 +34,9 @@ interface SettingsModalProps {
   onCloudSyncNow: () => Promise<void>;
   onExportBackup: () => void;
   onImportBackup: (file: File) => Promise<void>;
+  googleDriveAutoBackup?: boolean;
+  onToggleGoogleDriveAutoBackup?: (enabled: boolean) => void;
+  driveStatusMsg?: string;
 }
 
 export function SettingsModal({
@@ -40,14 +45,16 @@ export function SettingsModal({
   aspectRatio, onChangeAspectRatio, realismMode, onChangeRealismMode,
   cameraPreset, onChangeCameraPreset, customGems, onAddCustomGem, onDeleteCustomGem,
   stats, onCloudSyncNow, onExportBackup, onImportBackup,
+  googleDriveAutoBackup = true, onToggleGoogleDriveAutoBackup, driveStatusMsg,
 }: SettingsModalProps) {
   const [draftKey, setDraftKey] = useState(apiKey);
   const [saved, setSaved] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [driveConnected, setDriveConnected] = useState(false);
+  const [connectingDrive, setConnectingDrive] = useState(false);
   const [gemName, setGemName] = useState('');
   const [gemInstr, setGemInstr] = useState('');
 
-  // Custom Plug-and-Play API Manager
   const [customApis, setCustomApis] = useState<CustomApiProvider[]>([]);
   const [showAddApi, setShowAddApi] = useState(false);
   const [apiName, setApiName] = useState('');
@@ -61,7 +68,10 @@ export function SettingsModal({
 
   useEffect(() => {
     setDraftKey(apiKey);
-    if (isOpen) setCustomApis(getCustomApis());
+    if (isOpen) {
+      setCustomApis(getCustomApis());
+      setDriveConnected(isGoogleDriveConnected());
+    }
   }, [apiKey, isOpen]);
 
   if (!isOpen) return null;
@@ -71,6 +81,16 @@ export function SettingsModal({
     onSaveApiKey(draftKey.trim());
     setSaved(true);
     setTimeout(() => { setSaved(false); onClose(); }, 600);
+  };
+
+  const handleConnectDrive = async () => {
+    setConnectingDrive(true);
+    try {
+      const ok = await connectGoogleDrive();
+      setDriveConnected(ok);
+    } finally {
+      setConnectingDrive(false);
+    }
   };
 
   const handleSync = async () => {
@@ -134,7 +154,7 @@ export function SettingsModal({
         </div>
 
         <div className="p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs flex items-center justify-between">
-          <span className="flex items-center gap-2"><ShieldCheck className="w-4 h-4 shrink-0" /> 7-Provider Auto-Fallback Active</span>
+          <span className="flex items-center gap-2"><ShieldCheck className="w-4 h-4 shrink-0" /> Global + Company Auto Active</span>
           <span className="text-[11px] text-emerald-200">{stats.chats} Chats • {stats.images} Media</span>
         </div>
 
@@ -189,7 +209,6 @@ export function SettingsModal({
             </div>
           </div>
 
-          {/* PLUG-AND-PLAY CUSTOM FREE API MANAGER */}
           <div className="pt-3 border-t border-[#333537] space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-[#38BDF8] flex items-center gap-1.5">
@@ -271,11 +290,44 @@ export function SettingsModal({
             )}
           </div>
 
-          <div className="pt-3 border-t border-[#333537] space-y-2">
-            <div className="text-xs font-medium text-zinc-400">Account Cloud &amp; Local Backup</div>
+          <div className="pt-3 border-t border-[#333537] space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-emerald-300 flex items-center gap-1.5">
+                <Cloud className="w-3.5 h-3.5" /> Direct Google Drive Auto-Backup
+              </span>
+              <span className={`text-[10px] px-2 py-0.5 rounded-full border ${driveConnected ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35' : 'bg-amber-500/15 text-amber-300 border-amber-500/35'}`}>
+                {driveConnected ? 'Drive Connected' : 'Reconnect Needed'}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              {onToggleGoogleDriveAutoBackup && (
+                <button
+                  type="button"
+                  onClick={() => onToggleGoogleDriveAutoBackup(!googleDriveAutoBackup)}
+                  className={`px-3 py-1.5 rounded-xl border text-xs font-medium ${googleDriveAutoBackup ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40' : 'bg-[#0E0F12] border-[#333537] text-zinc-400'}`}
+                >
+                  Auto-Backup: {googleDriveAutoBackup ? 'ON' : 'OFF'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleConnectDrive}
+                disabled={connectingDrive}
+                className="px-3 py-1.5 rounded-xl bg-[#0E0F12] border border-[#38BDF8]/40 text-[#38BDF8] text-xs font-medium flex items-center gap-1.5"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${connectingDrive ? 'animate-spin' : ''}`} />
+                {driveConnected ? 'Refresh Drive' : 'Connect Google Drive'}
+              </button>
+            </div>
+
+            {driveStatusMsg && (
+              <div className="text-[11px] text-zinc-400">{driveStatusMsg}</div>
+            )}
+
             <div className="grid grid-cols-3 gap-2">
               <button type="button" onClick={handleSync} disabled={syncing} className="px-3 py-2 rounded-xl bg-[#0E0F12] border border-[#333537] hover:border-[#38BDF8] text-xs flex items-center justify-center gap-1.5">
-                <Cloud className="w-3.5 h-3.5 text-emerald-400" /> {syncing ? 'Syncing' : 'Sync'}
+                <Cloud className="w-3.5 h-3.5 text-emerald-400" /> {syncing ? 'Uploading' : 'Backup All'}
               </button>
               <button type="button" onClick={onExportBackup} className="px-3 py-2 rounded-xl bg-[#0E0F12] border border-[#333537] hover:border-[#38BDF8] text-xs flex items-center justify-center gap-1.5">
                 <Download className="w-3.5 h-3.5 text-[#38BDF8]" /> Export
