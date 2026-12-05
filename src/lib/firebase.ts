@@ -11,6 +11,7 @@ import {
   Auth,
   User,
 } from 'firebase/auth';
+import { getFirestore, Firestore } from 'firebase/firestore';
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -30,49 +31,38 @@ export const isFirebaseConfigured = Boolean(
 
 let app: FirebaseApp | null = null;
 let auth: Auth | null = null;
+export let db: Firestore | null = null;
 
 if (isFirebaseConfigured) {
   app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
   auth = getAuth(app);
+  db = getFirestore(app);
 }
 
-const DRIVE_TOKEN_KEY = 'triflow_gdrive_access_token';
-const DRIVE_TOKEN_EXP_KEY = 'triflow_gdrive_token_exp';
+const DRIVE_TOKEN_KEY = 'triflow_gdrive_token';
+const DRIVE_EXPIRY_KEY = 'triflow_gdrive_expiry';
 
 const googleProvider = new GoogleAuthProvider();
+// শুধু অ্যাপের তৈরি ফাইল Google Drive-এ রাখার নিরাপদ পারমিশন
 googleProvider.addScope('https://www.googleapis.com/auth/drive.file');
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
-export function saveGoogleDriveToken(token: string | undefined | null) {
+export function saveGoogleDriveToken(token?: string | null) {
   if (!token) return;
-  localStorage.setItem(DRIVE_TOKEN_KEY, token);
-  localStorage.setItem(DRIVE_TOKEN_EXP_KEY, String(Date.now() + 50 * 60 * 1000));
+  try {
+    sessionStorage.setItem(DRIVE_TOKEN_KEY, token);
+    sessionStorage.setItem(DRIVE_EXPIRY_KEY, String(Date.now() + 50 * 60 * 1000));
+  } catch {
+    // ignore
+  }
 }
 
 export function getGoogleDriveToken(): string | null {
-  const token = localStorage.getItem(DRIVE_TOKEN_KEY);
-  const exp = Number(localStorage.getItem(DRIVE_TOKEN_EXP_KEY) || '0');
-  if (!token || Date.now() > exp) return null;
-  return token;
-}
-
-export async function refreshGoogleDriveToken(): Promise<string | null> {
-  const existing = getGoogleDriveToken();
-  if (existing) return existing;
-  if (!auth) return null;
   try {
-    if (Capacitor.isNativePlatform()) {
-      const res = await FirebaseAuthentication.signInWithGoogle({
-        scopes: ['https://www.googleapis.com/auth/drive.file'],
-      });
-      const accessToken = res.credential?.accessToken;
-      saveGoogleDriveToken(accessToken);
-      return accessToken || null;
-    }
-    const result = await signInWithPopup(auth, googleProvider);
-    const cred = GoogleAuthProvider.credentialFromResult(result);
-    saveGoogleDriveToken(cred?.accessToken);
-    return cred?.accessToken || null;
+    const token = sessionStorage.getItem(DRIVE_TOKEN_KEY);
+    const exp = Number(sessionStorage.getItem(DRIVE_EXPIRY_KEY) || '0');
+    if (token && Date.now() < exp) return token;
+    return null;
   } catch {
     return null;
   }
@@ -94,8 +84,8 @@ export async function signInWithGoogle(): Promise<User> {
   }
 
   const result = await signInWithPopup(auth, googleProvider);
-  const cred = GoogleAuthProvider.credentialFromResult(result);
-  saveGoogleDriveToken(cred?.accessToken);
+  const oauthCred = GoogleAuthProvider.credentialFromResult(result);
+  saveGoogleDriveToken(oauthCred?.accessToken);
   return result.user;
 }
 
@@ -109,8 +99,12 @@ export async function getFirebaseIdToken(): Promise<string | null> {
 }
 
 export async function signOutUser(): Promise<void> {
-  localStorage.removeItem(DRIVE_TOKEN_KEY);
-  localStorage.removeItem(DRIVE_TOKEN_EXP_KEY);
+  try {
+    sessionStorage.removeItem(DRIVE_TOKEN_KEY);
+    sessionStorage.removeItem(DRIVE_EXPIRY_KEY);
+  } catch {
+    // ignore
+  }
   if (Capacitor.isNativePlatform()) {
     await FirebaseAuthentication.signOut();
   }
@@ -123,4 +117,4 @@ export function subscribeToAuth(callback: (user: User | null) => void): () => vo
     return () => {};
   }
   return onAuthStateChanged(auth, callback);
-}
+    }
