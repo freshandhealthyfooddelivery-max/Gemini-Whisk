@@ -1,8 +1,20 @@
-import { ChatSession } from '../types';
-import { collection, deleteDoc, doc, getDocs, orderBy, query, setDoc } from 'firebase/firestore';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDocs,
+  orderBy,
+  query,
+  setDoc,
+} from 'firebase/firestore';
 import { db } from './firebase';
+import { ChatSession, WhiskGeneration } from '../types';
 
-// শুধু টেক্সট চ্যাট হিস্ট্রি চাইলে রাখতে পারেন, কোনো ছবি Firestore-এ যাবে না
+function stripUndefined<T>(obj: T): T {
+  return JSON.parse(JSON.stringify(obj)) as T;
+}
+
+// শুধু টেক্সট চ্যাট হিস্ট্রি সিঙ্ক হবে; কোনো ছবি কখনোই Firebase Firestore-এ পাঠানো হবে না।
 export async function syncChatSessionToCloud(uid: string, session: ChatSession) {
   if (!db) return;
   try {
@@ -10,10 +22,14 @@ export async function syncChatSessionToCloud(uid: string, session: ChatSession) 
       ...session,
       messages: session.messages.slice(-20).map((m) => ({
         ...m,
-        images: undefined, // ছবি কখনোই Firestore-এ পাঠানো হবে না
+        images: undefined,
       })),
     };
-    await setDoc(doc(db, 'users', uid, 'chats', session.id), JSON.parse(JSON.stringify(textOnlySession)), { merge: true });
+    await setDoc(
+      doc(db, 'users', uid, 'chats', session.id),
+      stripUndefined(textOnlySession),
+      { merge: true }
+    );
   } catch {
     // ignore
   }
@@ -37,4 +53,17 @@ export async function loadChatSessionsFromCloud(uid: string): Promise<ChatSessio
   } catch {
     return null;
   }
+}
+
+// ছবি শুধু আপনার ডিভাইস (IndexedDB) ও সরাসরি Google Drive-এ যাবে, তাই Firestore Whisk সিঙ্ক বন্ধ রাখা হয়েছে।
+export async function syncWhiskGenerationToCloud(_uid: string, _gen: WhiskGeneration) {
+  return;
+}
+
+export async function deleteWhiskGenerationFromCloud(_uid: string, _genId: string) {
+  return;
+}
+
+export async function loadWhiskFromCloud(_uid: string): Promise<WhiskGeneration[] | null> {
+  return null;
 }
