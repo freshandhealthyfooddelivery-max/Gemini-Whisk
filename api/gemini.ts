@@ -811,6 +811,17 @@ async function callPollinationsImage(params: {
   return { mimeType, data, previewUrl: `data:${mimeType};base64,${data}` };
 }
 
+function normalizeHordeModelName(raw: string): string {
+  const clean = raw.replace(/^horde:/, '').trim();
+  if (!clean || clean.toLowerCase() === 'flux.1-schnell fp8') {
+    return 'Flux.1-Schnell fp8 (Compact)';
+  }
+  if (clean === 'AlbedoBase XL (SDXL)') {
+    return 'AlbedoBase XL 3.1';
+  }
+  return clean;
+}
+
 async function callAiHordeStart(params: {
   model: string;
   prompt: string;
@@ -819,14 +830,18 @@ async function callAiHordeStart(params: {
   seed: number;
 }) {
   const apiKey = process.env.AI_HORDE_API_KEY?.trim() || '0000000000';
-  const cleanModel = params.model.replace(/^horde:/, '') || 'FLUX.1-Schnell fp8';
+  const cleanModel = normalizeHordeModelName(params.model);
   const isSchnell = cleanModel.toLowerCase().includes('schnell');
+
+  const scale = Math.min(1, 768 / Math.max(params.width, params.height));
+  const hordeW = round64(params.width * scale);
+  const hordeH = round64(params.height * scale);
 
   const body = {
     prompt: params.prompt.slice(0, 950),
     params: {
-      width: round64(params.width),
-      height: round64(params.height),
+      width: hordeW,
+      height: hordeH,
       steps: isSchnell ? 4 : 20,
       cfg_scale: isSchnell ? 1 : 6.5,
       seed: String(params.seed),
@@ -836,6 +851,8 @@ async function callAiHordeStart(params: {
     models: [cleanModel],
     nsfw: false,
     censor_nsfw: true,
+    allow_downgrade: true,
+    replacement_filter: true,
     r2: true,
   };
 
@@ -855,25 +872,22 @@ async function callAiHordeStart(params: {
 
   if (!res.ok) {
     const txt = await res.text().catch(() => String(res.status));
-    throw new Error(`AI Horde (${res.status}): ${txt.slice(0, 120)}`);
+    throw new Error(`AI Horde (${res.status}): ${txt.slice(0, 140)}`);
   }
 
   const data = (await res.json()) as { id?: string };
   if (!data.id) throw new Error('AI Horde did not return a job id.');
 
-  // সাথে সাথে status হিট করে 429 না এনে সরাসরি ফ্রন্টএন্ড থেকে ৫ সেকেন্ড পরপর /check/ দিয়ে পোল করবে
-  return { status: 'pending_horde' as const, hordeId: data.id };
+  return { status: 'pending_horde' as const, hordeId: data.id, resolvedModel: cleanModel };
 }
 
 async function checkAiHordeStatus(hordeId: string) {
-  // ১) প্রথমে হালকা /check/ এন্ডপয়েন্ট ব্যবহার (এতে 429 খুব কম হয়)
   const checkRes = await fetchWithTimeout(
     `https://aihorde.net/api/v2/generate/check/${encodeURIComponent(hordeId)}`,
     { headers: { 'Client-Agent': 'TriFlowAI:2.0:app' } },
     10000
   );
 
-  // 429 হলে ক্র্যাশ না করে waiting অবস্থায় থাকবে যাতে পরের ধাপে আবার চেক করে
   if (checkRes.status === 429) {
     return { status: 'processing' as const };
   }
@@ -891,7 +905,6 @@ async function checkAiHordeStatus(hordeId: string) {
   }
   if (!checkData.done) return { status: 'processing' as const };
 
-  // ২) ছবি তৈরি শেষ হলে তবেই ১ বার /status/ কল করে ছবি আনবে
   const res = await fetchWithTimeout(
     `https://aihorde.net/api/v2/generate/status/${encodeURIComponent(hordeId)}`,
     { headers: { 'Client-Agent': 'TriFlowAI:2.0:app' } },
@@ -1148,7 +1161,6 @@ async function generateHyperRealImage(
     'gemini-2.5-flash-image',
   ];
 
-  // টেক্সট-টু-ইমেজে সাশ্রয়ী flux-1-schnell (~58 Neurons) আগে রাখা হয়েছে যাতে 10K Neurons দীর্ঘক্ষণ টিকে
   const cfChain = hasRefs
     ? [
         '@cf/black-forest-labs/flux-2-klein-9b',
@@ -1178,7 +1190,7 @@ async function generateHyperRealImage(
         'pollinations:seedream',
       ];
 
-  const hordeChain = hasRefs ? [] : ['horde:FLUX.1-Schnell fp8', 'horde:Juggernaut XL'];
+  const hordeChain = hasRefs ? [] : ['horde:Flux.1-Schnell fp8 (Compact)', 'horde:Juggernaut XL'];
   const customImgIds = (params.customApis || [])
     .filter((a) => a.kind === 'image')
     .map((a) => `custom:image:${a.id}`);
@@ -1370,8 +1382,7 @@ async function generateHyperRealImage(
           height,
           seed: usedSeed,
         });
-        const shortName = modelId.replace('horde:', '');
-        const label = `${labelPrefix}AI Horde (${shortName})`;
+        const label = `${labelPrefix}AI Horde (${hordeRes.resolvedModel})`;
         const fallbackNotes = [
           cfErrors[0] ? `CF: ${cfErrors[0]}` : '',
           polliErrors[0] ? `Polli: ${polliErrors[0]}` : '',
