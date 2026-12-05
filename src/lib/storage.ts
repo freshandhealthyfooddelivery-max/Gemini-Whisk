@@ -1,4 +1,10 @@
-import { ChatSession, FlowGeneration, UserPreferences, WhiskGeneration } from '../types';
+import {
+  ChatSession,
+  FlowGeneration,
+  ImageAttachment,
+  UserPreferences,
+  WhiskGeneration,
+} from '../types';
 
 const DB_NAME = 'triflow_studio_db';
 const DB_VERSION = 1;
@@ -26,7 +32,9 @@ export const DEFAULT_PREFS: UserPreferences = {
   guidanceScale: 5.0,
   negativePrompt: '',
   autoTranslateBangla: true,
+  strictLockAll: true,
   googleDriveAutoBackup: true,
+  activeSessionId: null,
 };
 
 export function loadUserPrefs(): UserPreferences {
@@ -49,8 +57,15 @@ export function saveUserPrefs(partial: Partial<UserPreferences>): UserPreference
   return next;
 }
 
+let dbPromise: Promise<IDBDatabase> | null = null;
+
 function openDB(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (typeof indexedDB === 'undefined') {
+    return Promise.reject(new Error('IndexedDB unavailable'));
+  }
+  if (dbPromise) return dbPromise;
+
+  dbPromise = new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       if (!req.result.objectStoreNames.contains(STORE_KV)) {
@@ -58,17 +73,21 @@ function openDB(): Promise<IDBDatabase> {
       }
     };
     req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onerror = () => {
+      dbPromise = null;
+      reject(req.error);
+    };
   });
+  return dbPromise;
 }
 
 async function idbGet<T>(key: string): Promise<T | null> {
   try {
     const db = await openDB();
-    return await new Promise((resolve, reject) => {
+    return await new Promise<T | null>((resolve, reject) => {
       const tx = db.transaction(STORE_KV, 'readonly');
       const req = tx.objectStore(STORE_KV).get(key);
-      req.onsuccess = () => resolve((req.result as T) ?? null);
+      req.onsuccess = () => resolve((req.result as T | undefined) ?? null);
       req.onerror = () => reject(req.error);
     });
   } catch {
@@ -93,7 +112,7 @@ async function idbSet<T>(key: string, value: T): Promise<void> {
 export async function loadChatsFromDB(uid: string): Promise<ChatSession[]> {
   const idbData = await idbGet<ChatSession[]>(`chats_${uid}`);
   if (idbData) return idbData;
-  // পুরোনো localStorage ডেটা থাকলে মাইগ্রেট করে নেবে
+
   try {
     const legacy = localStorage.getItem(`gemini_chats_${uid}`);
     if (legacy) {
@@ -115,6 +134,7 @@ export async function saveChatsToDB(uid: string, sessions: ChatSession[]): Promi
 export async function loadWhiskFromDB(uid: string): Promise<WhiskGeneration[]> {
   const idbData = await idbGet<WhiskGeneration[]>(`whisk_${uid}`);
   if (idbData) return idbData;
+
   try {
     const legacy = localStorage.getItem(`gemini_whisk_${uid}`);
     if (legacy) {
@@ -139,4 +159,22 @@ export async function loadFlowFromDB(uid: string): Promise<FlowGeneration[]> {
 
 export async function saveFlowToDB(uid: string, list: FlowGeneration[]): Promise<void> {
   await idbSet(`flow_${uid}`, list);
+}
+
+export interface ChatLockRefs {
+  lockedPerson: ImageAttachment | null;
+  poseDressRef: ImageAttachment | null;
+}
+
+export async function loadLockRefsFromDB(): Promise<ChatLockRefs> {
+  return (
+    (await idbGet<ChatLockRefs>('chat_lock_refs')) || {
+      lockedPerson: null,
+      poseDressRef: null,
+    }
+  );
+}
+
+export async function saveLockRefsToDB(refs: ChatLockRefs): Promise<void> {
+  await idbSet('chat_lock_refs', refs);
 }
