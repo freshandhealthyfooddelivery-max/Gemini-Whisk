@@ -16,6 +16,9 @@ import {
   GUIDANCE_LEVELS, IDENTITY_LOCK_MODES, isImageModelId, LIGHTING_PRESETS,
   REALISM_MODES, RESOLUTION_TIERS, SHOT_FRAMINGS, SKIN_TONES, streamGeminiChat,
 } from '../services/gemini';
+import {
+  loadLockRefsFromDB, loadUserPrefs, saveLockRefsToDB, saveUserPrefs,
+} from '../lib/storage';
 import { downloadImage, fileToOptimizedAttachment } from '../utils/image';
 import { FormattedMessage } from './FormattedMessage';
 import { TriFlowLogo } from './TriFlowLogo';
@@ -43,6 +46,7 @@ interface ChatViewProps {
   session: ChatSession | null;
   activeGem: CustomGem;
   onUpdateMessages: (messages: ChatMessage[], firstPrompt?: string) => void;
+  onImagesCreated?: (images: ImageAttachment[], label: string) => void;
   onOpenWhiskWithImage: (image: ImageAttachment) => void;
   onOpenFlowWithImage: (image: ImageAttachment) => void;
   onOpenLightbox: (item: LightboxItem) => void;
@@ -85,26 +89,28 @@ export function ChatView({
   realismMode, cameraPreset, seedInput, lockSeed,
   onChangeChatModel, onChangeImageModel, onChangeResolution, onChangeAspectRatio,
   onChangeRealismMode, onChangeCameraPreset, onChangeSeedInput, onChangeLockSeed,
-  session, activeGem, onUpdateMessages, onOpenWhiskWithImage, onOpenFlowWithImage,
+  session, activeGem, onUpdateMessages, onImagesCreated, onOpenWhiskWithImage, onOpenFlowWithImage,
   onOpenLightbox, onSwitchToWhisk, onSwitchToFlow, darkMode, isDesktopView = false,
 }: ChatViewProps) {
+  const initialPrefs = useRef(loadUserPrefs()).current;
+
   const [input, setInput] = useState('');
   const [attachments, setAttachments] = useState<ImageAttachment[]>([]);
   const [lockedPerson, setLockedPerson] = useState<ImageAttachment | null>(null);
   const [poseDressRef, setPoseDressRef] = useState<ImageAttachment | null>(null);
-  const [identityLockMode, setIdentityLockMode] = useState<IdentityLockMode>('off');
+  const [identityLockMode, setIdentityLockMode] = useState<IdentityLockMode>(initialPrefs.identityLockMode);
 
-  const [cameraBody, setCameraBody] = useState('auto');
-  const [lightingPreset, setLightingPreset] = useState('auto');
-  const [shotFraming, setShotFraming] = useState('auto');
-  const [colorGrade, setColorGrade] = useState('auto');
-  const [bodyBuild, setBodyBuild] = useState('original');
-  const [skinTone, setSkinTone] = useState('original');
-  const [guidanceScale, setGuidanceScale] = useState<number>(5.0);
-  const [negativePrompt, setNegativePrompt] = useState('');
-  const [autoTranslateBangla, setAutoTranslateBangla] = useState(true);
+  const [cameraBody, setCameraBody] = useState(initialPrefs.cameraBody);
+  const [lightingPreset, setLightingPreset] = useState(initialPrefs.lightingPreset);
+  const [shotFraming, setShotFraming] = useState(initialPrefs.shotFraming);
+  const [colorGrade, setColorGrade] = useState(initialPrefs.colorGrade);
+  const [bodyBuild, setBodyBuild] = useState(initialPrefs.bodyBuild);
+  const [skinTone, setSkinTone] = useState(initialPrefs.skinTone);
+  const [guidanceScale, setGuidanceScale] = useState<number>(initialPrefs.guidanceScale);
+  const [negativePrompt, setNegativePrompt] = useState(initialPrefs.negativePrompt);
+  const [autoTranslateBangla, setAutoTranslateBangla] = useState(initialPrefs.autoTranslateBangla);
 
-  const [isImageGenMode, setIsImageGenMode] = useState(false);
+  const [isImageGenMode, setIsImageGenMode] = useState(initialPrefs.isImageGenMode);
   const [topMenuOpen, setTopMenuOpen] = useState(false);
   const [expandedCompany, setExpandedCompany] = useState<string | null>('cloudflare');
   const [templatesOpen, setTemplatesOpen] = useState(false);
@@ -129,7 +135,7 @@ export function ChatView({
   const topMenuRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
-  const prevSessionIdRef = useRef<string | null>(session?.id ?? null);
+  const lockRefsHydrated = useRef(false);
 
   const messages = session?.messages ?? [];
   const firstName = user?.displayName?.split(' ')[0] || 'Creator';
@@ -138,16 +144,48 @@ export function ChatView({
   const currentModelLabel = getModelDisplayLabel(currentUnifiedModel);
   const companies = getModelCompanies();
 
+  // সেভ করা লক ছবি IndexedDB থেকে লোড করা (অ্যাপ বন্ধ করে ঢুকলেও থাকবে)
   useEffect(() => {
-    const nextId = session?.id ?? null;
-    if (prevSessionIdRef.current !== null && nextId !== prevSessionIdRef.current) {
-      setLockedPerson(null);
-      setPoseDressRef(null);
-      setAttachments([]);
-      setIdentityLockMode('off');
-    }
-    prevSessionIdRef.current = nextId;
-  }, [session?.id]);
+    loadLockRefsFromDB().then((refs) => {
+      setLockedPerson(refs.lockedPerson);
+      setPoseDressRef(refs.poseDressRef);
+      lockRefsHydrated.current = true;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!lockRefsHydrated.current) return;
+    saveLockRefsToDB({ lockedPerson, poseDressRef });
+  }, [lockedPerson, poseDressRef]);
+
+  // সব ক্যামেরা/লক/ফটো-মোড সেটিংস স্থায়ীভাবে সেভ রাখা
+  useEffect(() => {
+    saveUserPrefs({
+      identityLockMode,
+      cameraBody,
+      lightingPreset,
+      shotFraming,
+      colorGrade,
+      bodyBuild,
+      skinTone,
+      guidanceScale,
+      negativePrompt,
+      autoTranslateBangla,
+      isImageGenMode,
+    });
+  }, [
+    identityLockMode,
+    cameraBody,
+    lightingPreset,
+    shotFraming,
+    colorGrade,
+    bodyBuild,
+    skinTone,
+    guidanceScale,
+    negativePrompt,
+    autoTranslateBangla,
+    isImageGenMode,
+  ]);
 
   const adjustHeight = (el: HTMLTextAreaElement | null, maxPx: number) => {
     if (!el) return;
@@ -324,6 +362,9 @@ export function ChatView({
             aspectRatio,
           },
         ]);
+        if (allImages.length > 0) {
+          onImagesCreated?.(allImages, userMsg.text);
+        }
       } else {
         const result = await streamGeminiChat({
           apiKey, model: chatModel, history: params.historyPrefix, prompt: userMsg.text,
@@ -345,6 +386,9 @@ export function ChatView({
             aspectRatio: result.images?.length ? aspectRatio : undefined,
           },
         ]);
+        if (result.images?.length) {
+          onImagesCreated?.(result.images, userMsg.text);
+        }
       }
     } catch (err: unknown) {
       if (controller.signal.aborted) {
@@ -476,7 +520,7 @@ export function ChatView({
           }`}
         >
           <LayoutGrid className="w-3.5 h-3.5 text-[#38BDF8]" />
-          <span className="truncate max-w-[190px]">{currentModelLabel}</span>
+          <span className="truncate max-w-[210px]">{currentModelLabel}</span>
           <ChevronDown className={`w-3.5 h-3.5 opacity-70 transition-transform ${topMenuOpen ? 'rotate-180' : ''}`} />
         </button>
 
@@ -500,13 +544,13 @@ export function ChatView({
                   : 'bg-white/5 border-white/10 hover:border-[#38BDF8]/40'
               }`}
             >
-              <span>✨ Auto (Smart All-in-One)</span>
+              <span>✨ Auto (All Companies)</span>
               <span className="text-[10px] opacity-90">Zero-Stop</span>
             </button>
 
             <div className="space-y-1.5">
               <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 px-1">
-                Companies &amp; Models (Limit &amp; Cost)
+                Company Auto &amp; Manual Models
               </div>
 
               {companies.map((company) => {
@@ -539,6 +583,7 @@ export function ChatView({
                       <div className="border-t border-white/10 p-1.5 space-y-1">
                         {company.models.map((m) => {
                           const active = currentUnifiedModel === m.id;
+                          const isCompanyAutoItem = m.id.startsWith('auto:company:');
                           return (
                             <button
                               key={m.id}
@@ -546,6 +591,8 @@ export function ChatView({
                               className={`w-full px-2.5 py-1.5 rounded-xl text-left text-[11px] flex items-center justify-between gap-2 transition ${
                                 active
                                   ? 'bg-[#38BDF8]/20 text-[#38BDF8] font-semibold'
+                                  : isCompanyAutoItem
+                                  ? 'bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-200 font-medium'
                                   : 'hover:bg-white/10 text-zinc-300'
                               }`}
                             >
@@ -608,7 +655,7 @@ export function ChatView({
                     Create limits-free, <span className="gemini-gradient-text">{firstName}</span>
                   </h1>
                   <p className="text-xs sm:text-sm text-zinc-400 mt-1.5 max-w-md mx-auto">
-                    7-Engine Auto-Router • Strict Manual Mode • Pro Camera &amp; Lock
+                    Global Auto • Company Auto • Manual Control • Google Drive Backup
                   </p>
                 </div>
 
