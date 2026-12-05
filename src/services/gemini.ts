@@ -434,4 +434,375 @@ function getDirectClient(apiKey: string) {
 
 function extractImagesFromParts(parts: Part[] = []): ImageAttachment[] {
   return parts.filter((p) => p.inlineData?.data).map((part) => {
-    const mimeType = part.inlineData!.mime
+    const mimeType = part.inlineData!.mimeType || 'image/png';
+    return { mimeType, data: part.inlineData!.data!, previewUrl: `data:${mimeType};base64,${part.inlineData!.data}` };
+  });
+}
+
+export async function enhancePromptWithGemini(apiKey: string, prompt: string): Promise<string> {
+  if (!prompt.trim()) return prompt;
+  try {
+    const res = await callSecureBackend<{ text: string }>('enhance', { prompt }, undefined, apiKey);
+    return res.text;
+  } catch (err) {
+    if (!apiKey.trim()) throw err;
+    const ai = getDirectClient(apiKey);
+    const res = await ai.models.generateContent({
+      model: 'gemini-3.5-flash-lite',
+      contents: [{ role: 'user', parts: [{ text: `Rewrite into one ultra-realistic English real-life photo prompt (under 90 words): ${prompt}` }] }],
+    });
+    return res.text?.trim() || prompt;
+  }
+}
+
+export async function streamGeminiChat(params: {
+  apiKey: string;
+  model: string;
+  history: ChatMessage[];
+  prompt: string;
+  attachments?: ImageAttachment[];
+  systemInstruction?: string;
+  imageModel?: string;
+  aspectRatio?: AspectRatio;
+  resolutionTier?: ResolutionTier;
+  realismMode?: RealismStyle;
+  cameraPreset?: string;
+  proCamera?: ProCameraOptions;
+  seed?: number;
+  signal?: AbortSignal;
+  onChunk: (fullText: string) => void;
+}): Promise<{ text: string; images?: ImageAttachment[]; seed?: number; modelUsed?: string }> {
+  const contents = params.history
+    .filter((m) => !m.isError)
+    .slice(-12)
+    .map((msg) => {
+      const parts: Part[] = [];
+      if (msg.text) parts.push({ text: msg.text });
+      else if (msg.images?.length) parts.push({ text: '[Generated image]' });
+      return { role: msg.role, parts };
+    });
+
+  const currentParts: Part[] = [];
+  if (params.attachments?.length) {
+    params.attachments.forEach((img) => currentParts.push({ inlineData: { mimeType: img.mimeType, data: img.data } }));
+  }
+  currentParts.push({ text: params.prompt });
+  contents.push({ role: 'user', parts: currentParts });
+
+  const sys = params.systemInstruction || BUILTIN_GEMS[0].systemInstruction;
+
+  try {
+    const res = await callSecureBackend<{
+      status?: string;
+      hordeId?: string;
+      text: string;
+      images?: ImageAttachment[];
+      seed?: number;
+      modelUsed?: string;
+    }>(
+      'chat',
+      {
+        model: params.model,
+        contents,
+        systemInstruction: sys,
+        imageModel: params.imageModel,
+        aspectRatio: params.aspectRatio,
+        resolutionTier: params.resolutionTier,
+        realismMode: params.realismMode,
+        cameraPreset: params.cameraPreset,
+        ...(params.proCamera || {}),
+        seed: params.seed,
+      },
+      params.signal,
+      params.apiKey
+    );
+
+    if (res.status === 'pending_horde') {
+      params.onChunk('Generating via AI Horde free community queue...');
+      return await resolveHordeIfPending(res, params.signal, params.apiKey);
+    }
+
+    params.onChunk(res.text);
+    return res;
+  } catch (err) {
+    const isGoogleChoice =
+      params.model === 'auto' ||
+      params.model.startsWith('gemini-') ||
+      params.model.startsWith('auto:company:google');
+    if (!params.apiKey.trim() || !isGoogleChoice) {
+      throw err;
+    }
+    const ai = getDirectClient(params.apiKey);
+    const fallbackModel =
+      params.model === 'auto' || params.model.startsWith('auto:company:google')
+        ? 'gemini-4-hydrogen'
+        : params.model;
+    const stream = await ai.models.generateContentStream({
+      model: fallbackModel,
+      contents,
+      config: { systemInstruction: sys },
+    });
+    let accumulated = '';
+    for await (const chunk of stream) {
+      if (params.signal?.aborted) break;
+      if (chunk.text) {
+        accumulated += chunk.text;
+        params.onChunk(accumulated);
+      }
+    }
+    return { text: accumulated || 'No response returned.', modelUsed: fallbackModel };
+  }
+}
+
+export async function generateChatImage(params: {
+  apiKey: string;
+  model: string;
+  prompt: string;
+  attachments?: ImageAttachment[];
+  aspectRatio: AspectRatio;
+  resolutionTier: ResolutionTier;
+  realismMode?: RealismStyle;
+  cameraPreset?: string;
+  proCamera?: ProCameraOptions;
+  seed?: number;
+  strictLock?: boolean;
+  signal?: AbortSignal;
+}): Promise<{ text: string; images: ImageAttachment[]; seed?: number; modelUsed?: string }> {
+  const parts: Part[] = [];
+  if (params.attachments?.length) {
+    params.attachments.forEach((img) => parts.push({ inlineData: { mimeType: img.mimeType, data: img.data } }));
+  }
+  parts.push({ text: params.prompt });
+
+  try {
+    const res = await callSecureBackend<{
+      status?: string;
+      hordeId?: string;
+      text: string;
+      images: ImageAttachment[];
+      seed?: number;
+      modelUsed?: string;
+    }>(
+      'chatImage',
+      {
+        model: params.model,
+        parts,
+        aspectRatio: params.aspectRatio,
+        resolutionTier: params.resolutionTier,
+        realismMode: params.realismMode,
+        cameraPreset: params.cameraPreset,
+        ...(params.proCamera || {}),
+        seed: params.seed,
+        strictLock: params.strictLock,
+      },
+      params.signal,
+      params.apiKey
+    );
+    return await resolveHordeIfPending(res, params.signal, params.apiKey);
+  } catch (err) {
+    const isGoogleChoice =
+      params.model === 'auto' ||
+      params.model.startsWith('gemini-') ||
+      params.model.startsWith('auto:company:google');
+    if (!params.apiKey.trim() || !isGoogleChoice) {
+      throw err;
+    }
+    const ai = getDirectClient(params.apiKey);
+    const directModel =
+      params.model === 'auto' || params.model.startsWith('auto:company:google')
+        ? 'gemini-nano-banana-2.1'
+        : params.model;
+    const response = await ai.models.generateContent({
+      model: directModel,
+      contents: [{ role: 'user', parts }],
+      config: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio: params.aspectRatio, imageSize: '1K' } } as never,
+    });
+    const responseParts = response.candidates?.[0]?.content?.parts ?? [];
+    const images = extractImagesFromParts(responseParts);
+    if (!images.length) throw new Error('No image returned.');
+    return { text: `Created with ${directModel}`, images, seed: params.seed, modelUsed: directModel };
+  }
+}
+
+export async function describeReferenceImage(params: {
+  apiKey: string;
+  image: ImageAttachment;
+  category: 'subject' | 'scene' | 'style';
+}): Promise<string> {
+  const guidance = {
+    subject: 'Describe the main subject (appearance, facial traits, clothing, colors) in 1 concise phrase.',
+    scene: 'Describe the setting, lighting, and atmosphere in 1 concise phrase.',
+    style: 'Describe the artistic medium, camera style, and palette in 1 concise phrase.',
+  }[params.category];
+
+  try {
+    const res = await callSecureBackend<{ text: string }>('describe', { image: params.image, guidance }, undefined, params.apiKey);
+    return res.text;
+  } catch (err) {
+    if (!apiKeyAvailable(params.apiKey)) throw err;
+    const ai = getDirectClient(params.apiKey);
+    const response = await ai.models.generateContent({
+      model: 'gemini-3.5-flash-lite',
+      contents: [{ role: 'user', parts: [{ inlineData: { mimeType: params.image.mimeType, data: params.image.data } }, { text: guidance }] }],
+    });
+    return response.text?.trim() || '';
+  }
+}
+
+function apiKeyAvailable(k: string) {
+  return Boolean(k && k.trim().length > 0);
+}
+
+export async function generateWhiskComposition(params: {
+  apiKey: string;
+  model: string;
+  subjects: WhiskCardItem[];
+  scenes: WhiskCardItem[];
+  styles: WhiskCardItem[];
+  extraPrompt: string;
+  negativePrompt?: string;
+  aspectRatio: AspectRatio;
+  resolutionTier: ResolutionTier;
+  realismMode?: RealismStyle;
+  cameraPreset?: string;
+  proCamera?: ProCameraOptions;
+  seed?: number;
+  strictLockAll?: boolean;
+  refineSourceImage?: ImageAttachment;
+  refineInstruction?: string;
+}): Promise<{ text: string; images: ImageAttachment[]; promptSummary: string; seed?: number; modelUsed?: string }> {
+  const parts: Part[] = [];
+  let hasLockedItem = Boolean(params.strictLockAll);
+
+  if (params.refineSourceImage && params.refineInstruction) {
+    hasLockedItem = true;
+    parts.push({ text: `Edit image 1 strictly preserving exact identity and layout while applying: "${params.refineInstruction}".` });
+    parts.push({ inlineData: { mimeType: params.refineSourceImage.mimeType, data: params.refineSourceImage.data } });
+  } else {
+    parts.push({ text: 'Synthesize ONE cohesive ultra-realistic photograph seamlessly combining the SUBJECT, SCENE, and STYLE references below.' });
+    let imgCounter = 1;
+    const appendGroup = (label: string, items: WhiskCardItem[]) => {
+      items.forEach((item, idx) => {
+        if (item.locked) hasLockedItem = true;
+        const lockNote = item.locked || params.strictLockAll ? ` [STRICT LOCK — keep exact face/identity from image ${imgCounter}]` : '';
+        if (item.image) {
+          parts.push({ text: `[${label.toUpperCase()} #${idx + 1} | image ${imgCounter}]${lockNote}: ${item.text || `Match image ${imgCounter}.`}` });
+          parts.push({ inlineData: { mimeType: item.image.mimeType, data: item.image.data } });
+          imgCounter++;
+        } else if (item.text) {
+          parts.push({ text: `[${label.toUpperCase()} #${idx + 1}]${lockNote}: ${item.text}` });
+        }
+      });
+    };
+    appendGroup('Subject', params.subjects);
+    appendGroup('Scene', params.scenes);
+    appendGroup('Style', params.styles);
+    if (params.extraPrompt.trim()) parts.push({ text: `[ADDITIONAL DIRECTION]: ${params.extraPrompt.trim()}` });
+  }
+
+  let result: { text: string; images: ImageAttachment[]; seed?: number; modelUsed?: string };
+  try {
+    const rawRes = await callSecureBackend<{
+      status?: string;
+      hordeId?: string;
+      text: string;
+      images: ImageAttachment[];
+      seed?: number;
+      modelUsed?: string;
+    }>(
+      'whisk',
+      {
+        model: params.model,
+        parts,
+        aspectRatio: params.aspectRatio,
+        resolutionTier: params.resolutionTier,
+        realismMode: params.realismMode,
+        cameraPreset: params.cameraPreset,
+        ...(params.proCamera || {}),
+        seed: params.seed,
+        strictLock: hasLockedItem,
+        negativePrompt: params.negativePrompt || params.proCamera?.negativePrompt,
+      },
+      undefined,
+      params.apiKey
+    );
+    result = await resolveHordeIfPending(rawRes, undefined, params.apiKey);
+  } catch (err) {
+    const isGoogleChoice =
+      params.model === 'auto' ||
+      params.model.startsWith('gemini-') ||
+      params.model.startsWith('auto:company:google');
+    if (!params.apiKey.trim() || !isGoogleChoice) {
+      throw err;
+    }
+    const ai = getDirectClient(params.apiKey);
+    const directModel =
+      params.model === 'auto' || params.model.startsWith('auto:company:google')
+        ? 'gemini-nano-banana-2.1'
+        : params.model;
+    const response = await ai.models.generateContent({
+      model: directModel,
+      contents: [{ role: 'user', parts }],
+      config: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio: params.aspectRatio, imageSize: '1K' } } as never,
+    });
+    const outParts = response.candidates?.[0]?.content?.parts ?? [];
+    const images = extractImagesFromParts(outParts);
+    if (!images.length) throw new Error('Whisk generation failed.');
+    result = { text: `Created with ${directModel}`, images, seed: params.seed, modelUsed: directModel };
+  }
+
+  const summaryParts = [
+    params.subjects.map((s) => s.text || 'Subject').join(' + '),
+    params.scenes.map((s) => s.text || 'Scene').join(' + '),
+    params.styles.map((s) => s.text || 'Style').join(' + '),
+  ].filter(Boolean);
+
+  return { ...result, promptSummary: params.refineInstruction || summaryParts.join(' • ') || 'Whisk Remix' };
+}
+
+export async function startFlowVideo(params: {
+  apiKey: string;
+  model: string;
+  prompt: string;
+  aspectRatio: '16:9' | '9:16';
+  durationSec: number;
+  resolution: '720p' | '1080p';
+  cameraMotion: FlowCameraMotion;
+  identityLockMode?: IdentityLockMode;
+  refImages?: ImageAttachment[];
+  previousInteractionId?: string;
+}): Promise<{
+  status: 'completed' | 'processing';
+  mode: 'video' | 'omni-async' | 'storyboard';
+  videoBase64?: string;
+  mimeType?: string;
+  frames?: ImageAttachment[];
+  interactionId?: string;
+  engineUsed: string;
+}> {
+  return callSecureBackend(
+    'flowStart',
+    {
+      model: params.model,
+      prompt: params.prompt,
+      aspectRatio: params.aspectRatio,
+      durationSec: params.durationSec,
+      resolution: params.resolution,
+      cameraMotion: params.cameraMotion,
+      identityLockMode: params.identityLockMode,
+      refImages: params.refImages?.map((r) => ({ mimeType: r.mimeType, data: r.data })),
+      previousInteractionId: params.previousInteractionId,
+    },
+    undefined,
+    params.apiKey
+  );
+}
+
+export async function pollFlowVideoStatus(apiKey: string, interactionId: string): Promise<{
+  status: 'completed' | 'processing';
+  videoBase64?: string;
+  mimeType?: string;
+  interactionId: string;
+}> {
+  return callSecureBackend('flowStatus', { interactionId }, undefined, apiKey);
+}
