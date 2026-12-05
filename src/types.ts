@@ -9,6 +9,32 @@ export type IdentityLockMode = 'body-and-face' | 'face-custom-body' | 'full-pers
 export type FlowModeType = 'text-to-video' | 'frames-to-video' | 'ingredients';
 export type FlowCameraMotion = 'auto' | 'dolly-in' | 'pan-left' | 'pan-right' | 'orbit' | 'handheld' | 'static';
 
+export interface UserPreferences {
+  chatModel: string;
+  imageModel: string;
+  resolutionTier: ResolutionTier;
+  aspectRatio: AspectRatio;
+  realismMode: RealismStyle;
+  cameraPreset: string;
+  seedInput: string;
+  lockSeed: boolean;
+  activeGemId: string;
+  isImageGenMode: boolean;
+  identityLockMode: IdentityLockMode;
+  cameraBody: string;
+  lightingPreset: string;
+  shotFraming: string;
+  colorGrade: string;
+  bodyBuild: string;
+  skinTone: string;
+  guidanceScale: number;
+  negativePrompt: string;
+  autoTranslateBangla: boolean;
+  strictLockAll: boolean;
+  googleDriveAutoBackup: boolean;
+  activeSessionId: string | null;
+}
+
 export interface CustomApiProvider {
   id: string;
   name: string;
@@ -161,27 +187,4 @@ export interface FlowGeneration {
   usageLabel?: string;
   interactionId?: string;
   createdAt: number;
-  }
-export interface UserPreferences {
-  chatModel: string;
-  imageModel: string;
-  resolutionTier: ResolutionTier;
-  aspectRatio: AspectRatio;
-  realismMode: RealismStyle;
-  cameraPreset: string;
-  seedInput: string;
-  lockSeed: boolean;
-  activeGemId: string;
-  isImageGenMode: boolean;
-  identityLockMode: IdentityLockMode;
-  cameraBody: string;
-  lightingPreset: string;
-  shotFraming: string;
-  colorGrade: string;
-  bodyBuild: string;
-  skinTone: string;
-  guidanceScale: number;
-  negativePrompt: string;
-  autoTranslateBangla: boolean;
-  googleDriveAutoBackup: boolean;
 }
