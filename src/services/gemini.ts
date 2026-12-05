@@ -392,6 +392,7 @@ async function resolveHordeIfPending(
     images?: ImageAttachment[];
     seed?: number;
     modelUsed?: string;
+    fallbackNotes?: string;
   },
   signal?: AbortSignal,
   personalApiKey?: string
@@ -405,9 +406,9 @@ async function resolveHordeIfPending(
     };
   }
 
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; i < 15; i++) {
     if (signal?.aborted) throw new Error('Generation stopped.');
-    await new Promise((r) => setTimeout(r, 3000));
+    await new Promise((r) => setTimeout(r, 5000));
     const poll = await callSecureBackend<{
       status: 'processing' | 'completed';
       image?: ImageAttachment;
@@ -423,7 +424,8 @@ async function resolveHordeIfPending(
       };
     }
   }
-  throw new Error('AI Horde queue timed out. Please try again.');
+  const extra = res.fallbackNotes ? ` (${res.fallbackNotes})` : '';
+  throw new Error(`AI Horde queue timed out.${extra}`);
 }
 
 function getDirectClient(apiKey: string) {
@@ -437,6 +439,10 @@ function extractImagesFromParts(parts: Part[] = []): ImageAttachment[] {
     const mimeType = part.inlineData!.mimeType || 'image/png';
     return { mimeType, data: part.inlineData!.data!, previewUrl: `data:${mimeType};base64,${part.inlineData!.data}` };
   });
+}
+
+function apiKeyAvailable(k: string) {
+  return Boolean(k && k.trim().length > 0);
 }
 
 export async function enhancePromptWithGemini(apiKey: string, prompt: string): Promise<string> {
@@ -499,6 +505,7 @@ export async function streamGeminiChat(params: {
       images?: ImageAttachment[];
       seed?: number;
       modelUsed?: string;
+      fallbackNotes?: string;
     }>(
       'chat',
       {
@@ -582,6 +589,7 @@ export async function generateChatImage(params: {
       images: ImageAttachment[];
       seed?: number;
       modelUsed?: string;
+      fallbackNotes?: string;
     }>(
       'chatImage',
       {
@@ -649,10 +657,6 @@ export async function describeReferenceImage(params: {
   }
 }
 
-function apiKeyAvailable(k: string) {
-  return Boolean(k && k.trim().length > 0);
-}
-
 export async function generateWhiskComposition(params: {
   apiKey: string;
   model: string;
@@ -709,6 +713,7 @@ export async function generateWhiskComposition(params: {
       images: ImageAttachment[];
       seed?: number;
       modelUsed?: string;
+      fallbackNotes?: string;
     }>(
       'whisk',
       {
