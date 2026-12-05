@@ -1,19 +1,19 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
 import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
 import { Menu, Smartphone, Monitor, Download, Layers, ZoomIn, Film } from 'lucide-react';
 import { signInWithGoogle, signOutUser, subscribeToAuth } from './lib/firebase';
+import { backupBase64ToGoogleDrive, backupImageToGoogleDrive } from './lib/googleDrive';
 import {
-  deleteChatSessionFromCloud, deleteWhiskGenerationFromCloud,
-  loadChatSessionsFromCloud, loadWhiskFromCloud,
-  syncChatSessionToCloud, syncWhiskGenerationToCloud,
-} from './lib/backup';
+  loadChatsFromDB, loadFlowFromDB, loadUserPrefs, loadWhiskFromDB,
+  saveChatsToDB, saveFlowToDB, saveUserPrefs, saveWhiskToDB,
+} from './lib/storage';
 import { BUILTIN_GEMS } from './services/gemini';
 import { downloadImage } from './utils/image';
 import {
-  AppMode, AspectRatio, ChatMessage, ChatSession, CustomGem, FlowGeneration,
-  ImageAttachment, RealismStyle, ResolutionTier, WhiskGeneration,
+  AppMode, ChatMessage, ChatSession, CustomGem, FlowGeneration,
+  ImageAttachment, ResolutionTier, UserPreferences, WhiskGeneration,
 } from './types';
 import { Sidebar } from './components/Sidebar';
 import { ChatView } from './components/ChatView';
@@ -23,10 +23,29 @@ import { SettingsModal } from './components/SettingsModal';
 import { ImageLightbox, LightboxItem } from './components/ImageLightbox';
 import { TriFlowLogo } from './components/TriFlowLogo';
 
+async function blobUrlToDataUrl(url: string): Promise<{ base64: string; mimeType: string; dataUrl: string } | null> {
+  if (!url.startsWith('blob:')) return null;
+  try {
+    const res = await fetch(url);
+    const blob = await res.blob();
+    const mimeType = blob.type || 'video/webm';
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(new Error('Blob read failed'));
+      reader.readAsDataURL(blob);
+    });
+    return { base64: dataUrl.split(',')[1] || '', mimeType, dataUrl };
+  } catch {
+    return null;
+  }
+}
+
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [mode, setMode] = useState<AppMode>('chat');
-  const [activeGemId, setActiveGemId] = useState<string>('default');
+  const [prefs, setPrefs] = useState<UserPreferences>(() => loadUserPrefs());
+
   const [customGems, setCustomGems] = useState<CustomGem[]>(() => {
     try { return JSON.parse(localStorage.getItem('gemini_custom_gems') || '[]'); }
     catch { return []; }
@@ -40,27 +59,31 @@ export default function App() {
   const [darkMode, setDarkMode] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [lightboxItem, setLightboxItem] = useState<LightboxItem | null>(null);
+  const [driveStatusMsg, setDriveStatusMsg] = useState<string>('');
 
   const [apiKey, setApiKey] = useState(() => localStorage.getItem('gemini_api_key') || import.meta.env.VITE_GEMINI_API_KEY || '');
-  const [chatModel, setChatModel] = useState('auto');
-  const [imageModel, setImageModel] = useState('auto');
-  const [resolutionTier, setResolutionTier] = useState<ResolutionTier>('FHD');
-  const [aspectRatio, setAspectRatio] = useState<AspectRatio>('1:1');
-  const [realismMode, setRealismMode] = useState<RealismStyle>('candid');
-  const [cameraPreset, setCameraPreset] = useState('auto');
-  const [seedInput, setSeedInput] = useState('');
-  const [lockSeed, setLockSeed] = useState(false);
 
   const [sessions, setSessions] = useState<ChatSession[]>([]);
-  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(prefs.activeSessionId);
   const [whiskHistory, setWhiskHistory] = useState<WhiskGeneration[]>([]);
   const [flowHistory, setFlowHistory] = useState<FlowGeneration[]>([]);
   const [incomingWhiskImage, setIncomingWhiskImage] = useState<ImageAttachment | null>(null);
   const [incomingFlowImage, setIncomingFlowImage] = useState<ImageAttachment | null>(null);
 
+  const sessionsRef = useRef<ChatSession[]>([]);
+  const activeSessionIdRef = useRef<string | null>(prefs.activeSessionId);
+  const userChangedSessionRef = useRef(false);
+
+  useEffect(() => { sessionsRef.current = sessions; }, [sessions]);
+  useEffect(() => { activeSessionIdRef.current = activeSessionId; }, [activeSessionId]);
+
+  const updatePrefs = (patch: Partial<UserPreferences>) => {
+    setPrefs((prev) => saveUserPrefs({ ...prev, ...patch }));
+  };
+
   const storageUid = user?.uid || 'guest';
   const allGems = useMemo(() => [...BUILTIN_GEMS, ...customGems], [customGems]);
-  const activeGem = allGems.find((g) => g.id === activeGemId) || BUILTIN_GEMS[0];
+  const activeGem = allGems.find((g) => g.id === prefs.activeGemId) || BUILTIN_GEMS[0];
 
   const isDesktopView = viewMode === 'desktop';
   const desktopZoom = isDesktopView && viewportWidth < 900 ? Math.max(0.42, Number((viewportWidth / 960).toFixed(2))) : 1;
@@ -90,46 +113,31 @@ export default function App() {
     return () => { listener.then((l) => l.remove()); };
   }, [lightboxItem, mode, settingsOpen, sidebarOpen, isDesktopView]);
 
+  // IndexedDB থেকে তৈরি হওয়া চ্যাট, ছবি ও ভিডিও লোড (কোনোদিন রিলোড বা নতুন করে তৈরি হবে না)
   useEffect(() => {
-    let localChats: ChatSession[] = [];
-    let localWhisk: WhiskGeneration[] = [];
-    try {
-      const savedChats = localStorage.getItem(`gemini_chats_${storageUid}`);
-      if (savedChats) localChats = JSON.parse(savedChats);
-      const savedWhisk = localStorage.getItem(`gemini_whisk_${storageUid}`);
-      if (savedWhisk) localWhisk = JSON.parse(savedWhisk);
-    } catch { /* ignore */ }
-
-    setSessions(localChats);
-    setActiveSessionId(localChats[0]?.id ?? null);
-    setWhiskHistory(localWhisk);
-
-    if (!user) return;
-
+    let cancelled = false;
     (async () => {
-      const [cloudChats, cloudWhisk] = await Promise.all([
-        loadChatSessionsFromCloud(user.uid),
-        loadWhiskFromCloud(user.uid),
+      const [dbChats, dbWhisk, dbFlow] = await Promise.all([
+        loadChatsFromDB(storageUid),
+        loadWhiskFromDB(storageUid),
+        loadFlowFromDB(storageUid),
       ]);
-      if (cloudChats && cloudChats.length > 0) {
-        const mergedMap = new Map<string, ChatSession>();
-        [...localChats, ...cloudChats].forEach((c) => {
-          const prev = mergedMap.get(c.id);
-          if (!prev || c.updatedAt > prev.updatedAt) mergedMap.set(c.id, c);
-        });
-        const merged = Array.from(mergedMap.values()).sort((a, b) => b.updatedAt - a.updatedAt);
-        setSessions(merged);
-        localStorage.setItem(`gemini_chats_${user.uid}`, JSON.stringify(merged));
-      }
-      if (cloudWhisk && cloudWhisk.length > 0) {
-        const wMap = new Map<string, WhiskGeneration>();
-        [...localWhisk, ...cloudWhisk].forEach((w) => wMap.set(w.id, w));
-        const mergedW = Array.from(wMap.values()).sort((a, b) => b.createdAt - a.createdAt).slice(0, 30);
-        setWhiskHistory(mergedW);
-        try { localStorage.setItem(`gemini_whisk_${user.uid}`, JSON.stringify(mergedW)); } catch { /* ignore */ }
+      if (cancelled) return;
+
+      sessionsRef.current = dbChats;
+      setSessions(dbChats);
+      setWhiskHistory(dbWhisk);
+      setFlowHistory(dbFlow);
+
+      if (!userChangedSessionRef.current) {
+        const savedId = loadUserPrefs().activeSessionId;
+        const matched = savedId && dbChats.some((s) => s.id === savedId) ? savedId : (dbChats[0]?.id ?? null);
+        activeSessionIdRef.current = matched;
+        setActiveSessionId(matched);
       }
     })();
-  }, [user, storageUid]);
+    return () => { cancelled = true; };
+  }, [storageUid]);
 
   useEffect(() => {
     if (darkMode) document.documentElement.classList.add('dark');
@@ -154,12 +162,6 @@ export default function App() {
     setSidebarOpen(next === 'desktop');
   };
 
-  const persistSessions = (next: ChatSession[], changedSession?: ChatSession) => {
-    setSessions(next);
-    try { localStorage.setItem(`gemini_chats_${storageUid}`, JSON.stringify(next)); } catch { /* ignore */ }
-    if (user && changedSession) syncChatSessionToCloud(user.uid, changedSession);
-  };
-
   const handleSaveApiKey = (nextKey: string) => {
     setApiKey(nextKey);
     if (nextKey) localStorage.setItem('gemini_api_key', nextKey);
@@ -170,75 +172,160 @@ export default function App() {
     const next = [...customGems, gem];
     setCustomGems(next);
     localStorage.setItem('gemini_custom_gems', JSON.stringify(next));
-    setActiveGemId(gem.id);
+    updatePrefs({ activeGemId: gem.id });
   };
 
   const handleDeleteCustomGem = (id: string) => {
     const next = customGems.filter((g) => g.id !== id);
     setCustomGems(next);
     localStorage.setItem('gemini_custom_gems', JSON.stringify(next));
-    if (activeGemId === id) setActiveGemId('default');
+    if (prefs.activeGemId === id) updatePrefs({ activeGemId: 'default' });
   };
 
   const handleNewChat = (gemId?: string) => {
-    if (gemId) setActiveGemId(gemId);
+    userChangedSessionRef.current = true;
+    if (gemId) updatePrefs({ activeGemId: gemId, activeSessionId: null });
+    else updatePrefs({ activeSessionId: null });
+    activeSessionIdRef.current = null;
     setActiveSessionId(null);
   };
 
+  const handleSelectSession = (id: string) => {
+    userChangedSessionRef.current = true;
+    activeSessionIdRef.current = id;
+    setActiveSessionId(id);
+    const found = sessionsRef.current.find((s) => s.id === id);
+    updatePrefs({
+      activeSessionId: id,
+      ...(found?.gemId ? { activeGemId: found.gemId } : {}),
+    });
+  };
+
   const handleDeleteSession = (id: string) => {
-    const next = sessions.filter((s) => s.id !== id);
-    persistSessions(next);
-    if (user) deleteChatSessionFromCloud(user.uid, id);
-    if (activeSessionId === id) setActiveSessionId(next[0]?.id ?? null);
+    const next = sessionsRef.current.filter((s) => s.id !== id);
+    sessionsRef.current = next;
+    setSessions(next);
+    saveChatsToDB(storageUid, next);
+    if (activeSessionIdRef.current === id) {
+      const fallback = next[0]?.id ?? null;
+      activeSessionIdRef.current = fallback;
+      setActiveSessionId(fallback);
+      updatePrefs({ activeSessionId: fallback });
+    }
   };
 
   const handleTogglePinSession = (id: string) => {
-    let updated: ChatSession | undefined;
-    const next = sessions.map((s) => {
-      if (s.id === id) { updated = { ...s, pinned: !s.pinned }; return updated; }
-      return s;
-    });
-    persistSessions(next, updated);
+    const next = sessionsRef.current.map((s) => (s.id === id ? { ...s, pinned: !s.pinned } : s));
+    sessionsRef.current = next;
+    setSessions(next);
+    saveChatsToDB(storageUid, next);
   };
 
+  // Stale Closure মুক্ত: সবসময় সঠিক সেশনেই ছবি ও টেক্সট আপডেট হবে
   const handleUpdateMessages = (messages: ChatMessage[], firstPrompt?: string) => {
-    if (!activeSessionId) {
-      const newSession: ChatSession = { id: crypto.randomUUID(), title: (firstPrompt || 'New Chat').slice(0, 42), messages, updatedAt: Date.now(), gemId: activeGemId };
+    const currentId = activeSessionIdRef.current;
+    if (!currentId) {
+      const newSession: ChatSession = {
+        id: crypto.randomUUID(),
+        title: (firstPrompt || 'New Chat').slice(0, 42),
+        messages,
+        updatedAt: Date.now(),
+        gemId: prefs.activeGemId,
+      };
+      activeSessionIdRef.current = newSession.id;
       setActiveSessionId(newSession.id);
-      persistSessions([newSession, ...sessions], newSession);
+      updatePrefs({ activeSessionId: newSession.id });
+      const next = [newSession, ...sessionsRef.current];
+      sessionsRef.current = next;
+      setSessions(next);
+      saveChatsToDB(storageUid, next);
       return;
     }
-    let updatedSession: ChatSession | undefined;
-    const next = sessions.map((s) => {
-      if (s.id === activeSessionId) { updatedSession = { ...s, messages, updatedAt: Date.now() }; return updatedSession; }
-      return s;
-    });
-    persistSessions(next, updatedSession);
+
+    const next = sessionsRef.current.map((s) =>
+      s.id === currentId ? { ...s, messages, updatedAt: Date.now() } : s
+    );
+    sessionsRef.current = next;
+    setSessions(next);
+    saveChatsToDB(storageUid, next);
+  };
+
+  // সরাসরি Google Drive-এ অটো-ব্যাকআপ (অন্য কোথাও যাবে না)
+  const autoBackupImagesToDrive = async (images: ImageAttachment[], prefix: string) => {
+    if (!prefs.googleDriveAutoBackup) return;
+    for (let i = 0; i < images.length; i++) {
+      const res = await backupImageToGoogleDrive(images[i], `${prefix}-${Date.now()}-${i}.png`);
+      if (res.ok) {
+        setDriveStatusMsg(`Backed up to Google Drive (${new Date().toLocaleTimeString()})`);
+      } else if (res.reason) {
+        setDriveStatusMsg(`Drive backup skipped: ${res.reason}`);
+      }
+    }
   };
 
   const handleSaveWhiskGeneration = (gen: WhiskGeneration) => {
-    const next = [gen, ...whiskHistory].slice(0, 30);
+    const next = [gen, ...whiskHistory].slice(0, 60);
     setWhiskHistory(next);
-    try { localStorage.setItem(`gemini_whisk_${storageUid}`, JSON.stringify(next)); } catch { /* ignore */ }
-    if (user) syncWhiskGenerationToCloud(user.uid, gen);
+    saveWhiskToDB(storageUid, next);
+    autoBackupImagesToDrive([gen.image], 'triflow-whisk');
   };
 
   const handleDeleteWhiskGeneration = (id: string) => {
     const next = whiskHistory.filter((w) => w.id !== id);
     setWhiskHistory(next);
-    try { localStorage.setItem(`gemini_whisk_${storageUid}`, JSON.stringify(next)); } catch { /* ignore */ }
-    if (user) deleteWhiskGenerationFromCloud(user.uid, id);
+    saveWhiskToDB(storageUid, next);
   };
 
-  const handleCloudSyncNow = async () => {
+  const handleSaveFlowGeneration = async (gen: FlowGeneration) => {
+    let persistentGen = gen;
+    const converted = await blobUrlToDataUrl(gen.videoUrl);
+    if (converted) {
+      persistentGen = { ...gen, videoUrl: converted.dataUrl, mimeType: converted.mimeType };
+      if (prefs.googleDriveAutoBackup && converted.base64) {
+        const res = await backupBase64ToGoogleDrive(
+          converted.base64,
+          converted.mimeType,
+          `triflow-video-${gen.id.slice(0, 6)}.webm`
+        );
+        if (res.ok) setDriveStatusMsg('Video backed up to Google Drive');
+      }
+    } else if (prefs.googleDriveAutoBackup && gen.videoUrl.startsWith('data:')) {
+      const b64 = gen.videoUrl.split(',')[1] || '';
+      if (b64) {
+        await backupBase64ToGoogleDrive(b64, gen.mimeType || 'video/mp4', `triflow-video-${gen.id.slice(0, 6)}.mp4`);
+      }
+    }
+
+    setFlowHistory((prev) => {
+      const next = [persistentGen, ...prev].slice(0, 20);
+      saveFlowToDB(storageUid, next);
+      return next;
+    });
+  };
+
+  const handleDeleteFlowGeneration = (id: string) => {
+    setFlowHistory((prev) => {
+      const next = prev.filter((f) => f.id !== id);
+      saveFlowToDB(storageUid, next);
+      return next;
+    });
+  };
+
+  const handleDriveSyncAllNow = async () => {
     if (!user) {
       await signInWithGoogle();
       return;
     }
-    await Promise.all([
-      ...sessions.map((s) => syncChatSessionToCloud(user.uid, s)),
-      ...whiskHistory.map((w) => syncWhiskGenerationToCloud(user.uid, w)),
-    ]);
+    let count = 0;
+    for (const item of galleryItems) {
+      const res = await backupImageToGoogleDrive(item.image, `triflow-sync-${item.id.slice(0, 8)}.png`);
+      if (res.ok) count++;
+    }
+    setDriveStatusMsg(
+      count > 0
+        ? `${count} images backed up to Google Drive!`
+        : 'Connect/Reconnect Google Drive in Settings if token expired.'
+    );
   };
 
   const handleExportBackup = () => {
@@ -254,12 +341,13 @@ export default function App() {
   const handleImportBackup = async (file: File) => {
     const parsed = JSON.parse(await file.text()) as { sessions?: ChatSession[]; whiskHistory?: WhiskGeneration[]; customGems?: CustomGem[] };
     if (parsed.sessions) {
+      sessionsRef.current = parsed.sessions;
       setSessions(parsed.sessions);
-      localStorage.setItem(`gemini_chats_${storageUid}`, JSON.stringify(parsed.sessions));
+      await saveChatsToDB(storageUid, parsed.sessions);
     }
     if (parsed.whiskHistory) {
       setWhiskHistory(parsed.whiskHistory);
-      localStorage.setItem(`gemini_whisk_${storageUid}`, JSON.stringify(parsed.whiskHistory));
+      await saveWhiskToDB(storageUid, parsed.whiskHistory);
     }
     if (parsed.customGems) {
       setCustomGems(parsed.customGems);
@@ -274,7 +362,6 @@ export default function App() {
       style={desktopZoom !== 1 ? ({ zoom: desktopZoom, height: `${100 / desktopZoom}vh` } as React.CSSProperties) : undefined}
       className={`relative h-screen flex overflow-hidden ${isDesktopView && viewportWidth < 900 ? 'min-w-[960px]' : ''} ${darkMode ? 'bg-[#07090F] text-[#ECEFF6]' : 'bg-[#F4F7FB] text-zinc-900'}`}
     >
-      {/* Ambient Aurora Mesh Background */}
       {darkMode && (
         <div className="pointer-events-none fixed inset-0 overflow-hidden z-0">
           <div className="absolute -top-36 -left-24 w-96 h-96 rounded-full bg-[#38BDF8]/12 blur-[110px]" />
@@ -286,9 +373,9 @@ export default function App() {
       <Sidebar
         isOpen={sidebarOpen} isDesktopView={isDesktopView} onCloseMobile={() => setSidebarOpen(false)}
         user={user} mode={mode} onSelectMode={setMode} sessions={sessions} activeSessionId={activeSessionId}
-        onSelectSession={(id) => { setActiveSessionId(id); const found = sessions.find((s) => s.id === id); if (found?.gemId) setActiveGemId(found.gemId); }}
+        onSelectSession={handleSelectSession}
         onNewChat={handleNewChat} onDeleteSession={handleDeleteSession} onTogglePinSession={handleTogglePinSession}
-        allGems={allGems} activeGemId={activeGemId} onSelectGem={setActiveGemId}
+        allGems={allGems} activeGemId={prefs.activeGemId} onSelectGem={(gemId) => updatePrefs({ activeGemId: gemId })}
         onOpenSettings={() => setSettingsOpen(true)}
         onSignIn={() => { signInWithGoogle().catch(() => {}); }}
         onSignOut={signOutUser}
@@ -319,15 +406,22 @@ export default function App() {
 
         {mode === 'chat' && (
           <ChatView
-            user={user} apiKey={apiKey} chatModel={chatModel} imageModel={imageModel}
-            resolutionTier={resolutionTier} aspectRatio={aspectRatio} realismMode={realismMode}
-            cameraPreset={cameraPreset} seedInput={seedInput} lockSeed={lockSeed}
-            onChangeChatModel={setChatModel} onChangeImageModel={setImageModel}
-            onChangeResolution={setResolutionTier} onChangeAspectRatio={setAspectRatio}
-            onChangeRealismMode={setRealismMode} onChangeCameraPreset={setCameraPreset}
-            onChangeSeedInput={setSeedInput} onChangeLockSeed={setLockSeed}
+            user={user} apiKey={apiKey}
+            chatModel={prefs.chatModel} imageModel={prefs.imageModel}
+            resolutionTier={prefs.resolutionTier} aspectRatio={prefs.aspectRatio}
+            realismMode={prefs.realismMode} cameraPreset={prefs.cameraPreset}
+            seedInput={prefs.seedInput} lockSeed={prefs.lockSeed}
+            onChangeChatModel={(m) => updatePrefs({ chatModel: m })}
+            onChangeImageModel={(m) => updatePrefs({ imageModel: m })}
+            onChangeResolution={(r) => updatePrefs({ resolutionTier: r })}
+            onChangeAspectRatio={(a) => updatePrefs({ aspectRatio: a })}
+            onChangeRealismMode={(r) => updatePrefs({ realismMode: r })}
+            onChangeCameraPreset={(c) => updatePrefs({ cameraPreset: c })}
+            onChangeSeedInput={(s) => updatePrefs({ seedInput: s })}
+            onChangeLockSeed={(l) => updatePrefs({ lockSeed: l })}
             session={activeSession} activeGem={activeGem}
             onUpdateMessages={handleUpdateMessages}
+            onImagesCreated={(imgs) => autoBackupImagesToDrive(imgs, 'triflow-chat')}
             onOpenWhiskWithImage={(img) => { setIncomingWhiskImage(img); setMode('whisk'); }}
             onOpenFlowWithImage={(img) => { setIncomingFlowImage(img); setMode('flow'); }}
             onOpenLightbox={setLightboxItem}
@@ -339,12 +433,17 @@ export default function App() {
 
         {mode === 'whisk' && (
           <WhiskStudio
-            apiKey={apiKey} imageModel={imageModel} resolutionTier={resolutionTier}
-            aspectRatio={aspectRatio} realismMode={realismMode} cameraPreset={cameraPreset}
-            seedInput={seedInput} lockSeed={lockSeed}
-            onChangeImageModel={setImageModel} onChangeResolution={setResolutionTier}
-            onChangeAspectRatio={setAspectRatio} onChangeRealismMode={setRealismMode}
-            onChangeCameraPreset={setCameraPreset} onChangeSeedInput={setSeedInput} onChangeLockSeed={setLockSeed}
+            apiKey={apiKey}
+            imageModel={prefs.imageModel} resolutionTier={prefs.resolutionTier}
+            aspectRatio={prefs.aspectRatio} realismMode={prefs.realismMode}
+            cameraPreset={prefs.cameraPreset} seedInput={prefs.seedInput} lockSeed={prefs.lockSeed}
+            onChangeImageModel={(m) => updatePrefs({ imageModel: m })}
+            onChangeResolution={(r) => updatePrefs({ resolutionTier: r })}
+            onChangeAspectRatio={(a) => updatePrefs({ aspectRatio: a })}
+            onChangeRealismMode={(r) => updatePrefs({ realismMode: r })}
+            onChangeCameraPreset={(c) => updatePrefs({ cameraPreset: c })}
+            onChangeSeedInput={(s) => updatePrefs({ seedInput: s })}
+            onChangeLockSeed={(l) => updatePrefs({ lockSeed: l })}
             history={whiskHistory} onSaveGeneration={handleSaveWhiskGeneration} onDeleteGeneration={handleDeleteWhiskGeneration}
             incomingImage={incomingWhiskImage} onClearIncomingImage={() => setIncomingWhiskImage(null)}
             onSendToFlow={(img) => { setIncomingFlowImage(img); setMode('flow'); }}
@@ -356,8 +455,8 @@ export default function App() {
           <FlowStudio
             apiKey={apiKey}
             history={flowHistory}
-            onSaveGeneration={(g) => setFlowHistory((prev) => [g, ...prev].slice(0, 20))}
-            onDeleteGeneration={(id) => setFlowHistory((prev) => prev.filter((f) => f.id !== id))}
+            onSaveGeneration={handleSaveFlowGeneration}
+            onDeleteGeneration={handleDeleteFlowGeneration}
             incomingImage={incomingFlowImage}
             onClearIncomingImage={() => setIncomingFlowImage(null)}
             darkMode={darkMode}
@@ -411,21 +510,24 @@ export default function App() {
       <SettingsModal
         isOpen={settingsOpen} onClose={() => setSettingsOpen(false)}
         apiKey={apiKey} onSaveApiKey={handleSaveApiKey}
-        chatModel={chatModel} onChangeChatModel={setChatModel}
-        imageModel={imageModel} onChangeImageModel={setImageModel}
-        resolutionTier={resolutionTier} onChangeResolution={setResolutionTier}
-        aspectRatio={aspectRatio} onChangeAspectRatio={setAspectRatio}
-        realismMode={realismMode} onChangeRealismMode={setRealismMode}
-        cameraPreset={cameraPreset} onChangeCameraPreset={setCameraPreset}
+        chatModel={prefs.chatModel} onChangeChatModel={(m) => updatePrefs({ chatModel: m })}
+        imageModel={prefs.imageModel} onChangeImageModel={(m) => updatePrefs({ imageModel: m })}
+        resolutionTier={prefs.resolutionTier} onChangeResolution={(r) => updatePrefs({ resolutionTier: r })}
+        aspectRatio={prefs.aspectRatio} onChangeAspectRatio={(a) => updatePrefs({ aspectRatio: a })}
+        realismMode={prefs.realismMode} onChangeRealismMode={(r) => updatePrefs({ realismMode: r })}
+        cameraPreset={prefs.cameraPreset} onChangeCameraPreset={(c) => updatePrefs({ cameraPreset: c })}
         customGems={customGems} onAddCustomGem={handleAddCustomGem} onDeleteCustomGem={handleDeleteCustomGem}
         stats={{ chats: sessions.length, images: galleryItems.length + flowHistory.length }}
-        onCloudSyncNow={handleCloudSyncNow} onExportBackup={handleExportBackup} onImportBackup={handleImportBackup}
+        onCloudSyncNow={handleDriveSyncAllNow} onExportBackup={handleExportBackup} onImportBackup={handleImportBackup}
+        googleDriveAutoBackup={prefs.googleDriveAutoBackup}
+        onToggleGoogleDriveAutoBackup={(v) => updatePrefs({ googleDriveAutoBackup: v })}
+        driveStatusMsg={driveStatusMsg}
       />
 
       <ImageLightbox
         item={lightboxItem}
         onClose={() => setLightboxItem(null)}
-        onUseSeed={(seed) => { setSeedInput(String(seed)); setLockSeed(true); }}
+        onUseSeed={(seed) => updatePrefs({ seedInput: String(seed), lockSeed: true })}
         onSendToWhisk={(img) => { setIncomingWhiskImage(img); setMode('whisk'); }}
       />
     </div>
