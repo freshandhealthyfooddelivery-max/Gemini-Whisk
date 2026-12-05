@@ -162,3 +162,26 @@ export interface FlowGeneration {
   interactionId?: string;
   createdAt: number;
   }
+export interface UserPreferences {
+  chatModel: string;
+  imageModel: string;
+  resolutionTier: ResolutionTier;
+  aspectRatio: AspectRatio;
+  realismMode: RealismStyle;
+  cameraPreset: string;
+  seedInput: string;
+  lockSeed: boolean;
+  activeGemId: string;
+  isImageGenMode: boolean;
+  identityLockMode: IdentityLockMode;
+  cameraBody: string;
+  lightingPreset: string;
+  shotFraming: string;
+  colorGrade: string;
+  bodyBuild: string;
+  skinTone: string;
+  guidanceScale: number;
+  negativePrompt: string;
+  autoTranslateBangla: boolean;
+  googleDriveAutoBackup: boolean;
+}
