@@ -72,3 +72,22 @@ export const STATIC_MODEL_COMPANIES: CompanyTierGroup[] = [
     ],
   },
 ];
+export function getModelDisplayLabel(id: string): string {
+  if (id === 'auto') return 'Auto (All Companies)';
+  for (const company of getModelCompanies()) {
+    const found = company.models.find((m) => m.id === id);
+    if (found) return `${company.companyName} • ${found.label}`;
+  }
+  return id;
+}
+try {
+    res = await fetch(RESOLVED_API_ENDPOINT, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ action, payload: fullPayload }),
+      signal,
+    });
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    throw new Error('Request timed out (>60s) or network dropped. Try Auto or a faster model.');
+}
