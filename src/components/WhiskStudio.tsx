@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Plus, Upload, Type, Dices, X, Sparkles, Download, Wand2, RefreshCw,
   User as UserIcon, Mountain, Palette, Loader2, Lock, Unlock, Trash2,
@@ -14,6 +14,7 @@ import {
   GUIDANCE_LEVELS, IDENTITY_LOCK_MODES, IMAGE_MODELS, LIGHTING_PRESETS,
   REALISM_MODES, RESOLUTION_TIERS, SHOT_FRAMINGS, SKIN_TONES,
 } from '../services/gemini';
+import { loadUserPrefs, saveUserPrefs } from '../lib/storage';
 import { downloadImage, fileToOptimizedAttachment } from '../utils/image';
 import { LightboxItem } from './ImageLightbox';
 
@@ -79,24 +80,28 @@ export function WhiskStudio({
   onChangeSeedInput, onChangeLockSeed, history, onSaveGeneration, onDeleteGeneration,
   incomingImage, onClearIncomingImage, onSendToFlow, onOpenLightbox, darkMode, isDesktopView = false,
 }: WhiskStudioProps) {
+  const initialPrefs = useRef(loadUserPrefs()).current;
+
   const [cards, setCards] = useState<WhiskCardItem[]>([]);
   const [activeAddingCategory, setActiveAddingCategory] = useState<WhiskCategory | null>(null);
   const [draftText, setDraftText] = useState('');
   const [extraPrompt, setExtraPrompt] = useState('');
-  const [negativePrompt, setNegativePrompt] = useState('');
+  const [negativePrompt, setNegativePrompt] = useState(initialPrefs.negativePrompt);
   const [variations, setVariations] = useState<1 | 2 | 4>(1);
-  const [strictLockAll, setStrictLockAll] = useState(true);
-  const [identityLockMode, setIdentityLockMode] = useState<IdentityLockMode>('body-and-face');
-  const [autoTranslateBangla, setAutoTranslateBangla] = useState(true);
+  const [strictLockAll, setStrictLockAll] = useState(initialPrefs.strictLockAll);
+  const [identityLockMode, setIdentityLockMode] = useState<IdentityLockMode>(
+    initialPrefs.identityLockMode === 'off' ? 'body-and-face' : initialPrefs.identityLockMode
+  );
+  const [autoTranslateBangla, setAutoTranslateBangla] = useState(initialPrefs.autoTranslateBangla);
   const [proOpen, setProOpen] = useState(false);
 
-  const [cameraBody, setCameraBody] = useState('auto');
-  const [lightingPreset, setLightingPreset] = useState('auto');
-  const [shotFraming, setShotFraming] = useState('auto');
-  const [colorGrade, setColorGrade] = useState('auto');
-  const [bodyBuild, setBodyBuild] = useState('original');
-  const [skinTone, setSkinTone] = useState('original');
-  const [guidanceScale, setGuidanceScale] = useState<number>(5.0);
+  const [cameraBody, setCameraBody] = useState(initialPrefs.cameraBody);
+  const [lightingPreset, setLightingPreset] = useState(initialPrefs.lightingPreset);
+  const [shotFraming, setShotFraming] = useState(initialPrefs.shotFraming);
+  const [colorGrade, setColorGrade] = useState(initialPrefs.colorGrade);
+  const [bodyBuild, setBodyBuild] = useState(initialPrefs.bodyBuild);
+  const [skinTone, setSkinTone] = useState(initialPrefs.skinTone);
+  const [guidanceScale, setGuidanceScale] = useState<number>(initialPrefs.guidanceScale);
 
   const [enhancing, setEnhancing] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -109,6 +114,40 @@ export function WhiskStudio({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const uploadTargetCategory = useRef<WhiskCategory>('subject');
+
+  useEffect(() => {
+    if (!selectedGen && history.length > 0) {
+      setSelectedGen(history[0]);
+    }
+  }, [history, selectedGen]);
+
+  useEffect(() => {
+    saveUserPrefs({
+      strictLockAll,
+      identityLockMode,
+      autoTranslateBangla,
+      cameraBody,
+      lightingPreset,
+      shotFraming,
+      colorGrade,
+      bodyBuild,
+      skinTone,
+      guidanceScale,
+      negativePrompt,
+    });
+  }, [
+    strictLockAll,
+    identityLockMode,
+    autoTranslateBangla,
+    cameraBody,
+    lightingPreset,
+    shotFraming,
+    colorGrade,
+    bodyBuild,
+    skinTone,
+    guidanceScale,
+    negativePrompt,
+  ]);
 
   const subjects = cards.filter((c) => c.category === 'subject');
   const scenes = cards.filter((c) => c.category === 'scene');
@@ -192,7 +231,6 @@ export function WhiskStudio({
     setError(null);
     setLoading(true);
     try {
-      // ONLY use seedInput if user explicitly locked seed!
       const activeSeed =
         lockSeed && seedInput.trim() !== '' && !Number.isNaN(Number(seedInput))
           ? Number(seedInput)
