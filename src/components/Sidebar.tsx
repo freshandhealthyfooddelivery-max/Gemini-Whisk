@@ -76,7 +76,7 @@ export function Sidebar({
 
         <div className="px-3 space-y-2.5">
           <button
-            onClick={() => { onSelectMode('chat'); onNewChat('default'); if (!isDesktopView) onCloseMobile(); }}
+            onClick={() => { onSelectMode('chat'); onNewChat(); if (!isDesktopView) onCloseMobile(); }}
             className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-2xl text-sm font-semibold gemini-sparkle-bg text-white shadow-lg shadow-sky-500/15 hover:opacity-95 transition"
           >
             <Plus className="w-4 h-4" /> New Creation
@@ -217,4 +217,4 @@ export function Sidebar({
       </aside>
     </>
   );
-                                                           }
+}
