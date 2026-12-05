@@ -522,7 +522,6 @@ async function generateTextWithFallback(
   const choice = primaryModel || 'auto';
   const geminiChain = ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'];
 
-  // ১) কোম্পানি-ভিত্তিক Auto রুট (অন্য কোম্পানিতে যাবে না)
   if (choice === 'auto:company:google:chat') {
     if (!ai) throw new Error('Missing GEMINI_API_KEY in Vercel.');
     let gemErr: unknown;
@@ -573,7 +572,6 @@ async function generateTextWithFallback(
     throw new Error('All enabled Custom Text APIs failed.');
   }
 
-  // ২) একদম নির্দিষ্ট ম্যানুয়াল মডেল
   if (choice !== 'auto') {
     if (choice.startsWith('custom:text:')) {
       const id = choice.replace('custom:text:', '');
@@ -615,7 +613,6 @@ async function generateTextWithFallback(
     }
   }
 
-  // ৩) গ্লোবাল Auto (সব কোম্পানি মিলিয়ে)
   let lastError: unknown;
   if (ai) {
     for (const model of geminiChain) {
@@ -864,21 +861,45 @@ async function callAiHordeStart(params: {
   const data = (await res.json()) as { id?: string };
   if (!data.id) throw new Error('AI Horde did not return a job id.');
 
-  await new Promise((r) => setTimeout(r, 1500));
-  const checked = await checkAiHordeStatus(data.id);
-  if (checked.status === 'completed' && checked.image) {
-    return { status: 'completed' as const, image: checked.image, hordeId: data.id };
-  }
-
+  // সাথে সাথে status হিট করে 429 না এনে সরাসরি ফ্রন্টএন্ড থেকে ৫ সেকেন্ড পরপর /check/ দিয়ে পোল করবে
   return { status: 'pending_horde' as const, hordeId: data.id };
 }
 
 async function checkAiHordeStatus(hordeId: string) {
-  const res = await fetchWithTimeout(
-    `https://aihorde.net/api/v2/generate/status/${encodeURIComponent(hordeId)}`,
+  // ১) প্রথমে হালকা /check/ এন্ডপয়েন্ট ব্যবহার (এতে 429 খুব কম হয়)
+  const checkRes = await fetchWithTimeout(
+    `https://aihorde.net/api/v2/generate/check/${encodeURIComponent(hordeId)}`,
     { headers: { 'Client-Agent': 'TriFlowAI:2.0:app' } },
     10000
   );
+
+  // 429 হলে ক্র্যাশ না করে waiting অবস্থায় থাকবে যাতে পরের ধাপে আবার চেক করে
+  if (checkRes.status === 429) {
+    return { status: 'processing' as const };
+  }
+  if (!checkRes.ok) throw new Error(`AI Horde check error (${checkRes.status})`);
+
+  const checkData = (await checkRes.json()) as {
+    done?: boolean;
+    faulted?: boolean;
+    is_possible?: boolean;
+  };
+
+  if (checkData.faulted) throw new Error('AI Horde generation faulted.');
+  if (checkData.is_possible === false) {
+    throw new Error('AI Horde: no volunteer workers available for this model right now.');
+  }
+  if (!checkData.done) return { status: 'processing' as const };
+
+  // ২) ছবি তৈরি শেষ হলে তবেই ১ বার /status/ কল করে ছবি আনবে
+  const res = await fetchWithTimeout(
+    `https://aihorde.net/api/v2/generate/status/${encodeURIComponent(hordeId)}`,
+    { headers: { 'Client-Agent': 'TriFlowAI:2.0:app' } },
+    12000
+  );
+  if (res.status === 429) {
+    return { status: 'processing' as const };
+  }
   if (!res.ok) throw new Error(`AI Horde status error (${res.status})`);
   const data = (await res.json()) as {
     done?: boolean;
@@ -1001,7 +1022,6 @@ async function synthesizeFluxPrompt(
     }
   }
 
-  // ইংরেজি প্রম্পট হলে LLM-এ পাঠিয়ে অযথা সময় নষ্ট করবে না (0ms ফাস্ট মোড!)
   const hasNonAscii = /[^\x00-\x7F]/.test(rawText);
   if (options.autoTranslateBangla === false || (!hasNonAscii && rawText.length > 0)) {
     return [framingText, identityRule, bodySkinText, rawText]
@@ -1010,7 +1030,6 @@ async function synthesizeFluxPrompt(
       .slice(0, 1200);
   }
 
-  // বাংলা/নন-ASCII প্রম্পট হলে শুধু টেক্সট দিয়ে দ্রুত অনুবাদ (ছবির ভারী Base64 না পাঠিয়ে ~0.5-2s-এ শেষ হবে)
   const negNote = options.negativePrompt?.trim() ? `Avoid: ${options.negativePrompt.trim()}.` : '';
   const translationPrompt = [
     {
@@ -1031,7 +1050,6 @@ Output ONLY the final English prompt.`,
     },
   ];
 
-  // প্রথমে দ্রুতগতির Groq ট্রাই, না হলে Auto
   try {
     const fastGroq = await callGroqText(translationPrompt, undefined, 'groq:openai/gpt-oss-20b', 5000);
     if (fastGroq?.text) return fastGroq.text.trim();
@@ -1130,6 +1148,7 @@ async function generateHyperRealImage(
     'gemini-2.5-flash-image',
   ];
 
+  // টেক্সট-টু-ইমেজে সাশ্রয়ী flux-1-schnell (~58 Neurons) আগে রাখা হয়েছে যাতে 10K Neurons দীর্ঘক্ষণ টিকে
   const cfChain = hasRefs
     ? [
         '@cf/black-forest-labs/flux-2-klein-9b',
@@ -1137,9 +1156,9 @@ async function generateHyperRealImage(
         '@cf/black-forest-labs/flux-2-dev',
       ]
     : [
-        '@cf/black-forest-labs/flux-2-klein-9b',
         '@cf/black-forest-labs/flux-1-schnell',
         '@cf/black-forest-labs/flux-2-klein-4b',
+        '@cf/black-forest-labs/flux-2-klein-9b',
         '@cf/leonardo/phoenix-1.0',
         '@cf/black-forest-labs/flux-2-dev',
         '@cf/leonardo/lucid-origin',
@@ -1154,9 +1173,9 @@ async function generateHyperRealImage(
         'pollinations:gptimage',
       ]
     : [
+        'pollinations:flux',
         'pollinations:zimage',
         'pollinations:seedream',
-        'pollinations:flux',
       ];
 
   const hordeChain = hasRefs ? [] : ['horde:FLUX.1-Schnell fp8', 'horde:Juggernaut XL'];
@@ -1183,8 +1202,8 @@ async function generateHyperRealImage(
         ...googleRefModels,
         ...cfChain,
         ...pollinationsChain,
-        ...hordeChain,
         ...customImgIds,
+        ...hordeChain,
         ...(hasRefs ? [] : ['imagen-4.0-generate-001']),
       ])
     );
@@ -1353,19 +1372,18 @@ async function generateHyperRealImage(
         });
         const shortName = modelId.replace('horde:', '');
         const label = `${labelPrefix}AI Horde (${shortName})`;
-        if (hordeRes.status === 'completed') {
-          return {
-            status: 'completed' as const,
-            image: hordeRes.image,
-            seed: usedSeed,
-            engine: label,
-          };
-        }
+        const fallbackNotes = [
+          cfErrors[0] ? `CF: ${cfErrors[0]}` : '',
+          polliErrors[0] ? `Polli: ${polliErrors[0]}` : '',
+        ]
+          .filter(Boolean)
+          .join(' | ');
         return {
           status: 'pending_horde' as const,
           hordeId: hordeRes.hordeId,
           seed: usedSeed,
           engine: label,
+          fallbackNotes,
         };
       } catch (err) {
         hordeErrors.push(err instanceof Error ? err.message : `${modelId} failed`);
@@ -1556,6 +1574,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             hordeId: generated.hordeId,
             seed: generated.seed,
             modelUsed: generated.engine,
+            fallbackNotes: generated.fallbackNotes,
           });
         }
         return res.status(200).json({
@@ -1608,6 +1627,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             hordeId: generated.hordeId,
             seed: generated.seed,
             modelUsed: generated.engine,
+            fallbackNotes: generated.fallbackNotes,
           });
         }
         return res.status(200).json({
@@ -1666,6 +1686,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           hordeId: generated.hordeId,
           seed: generated.seed,
           modelUsed: generated.engine,
+          fallbackNotes: generated.fallbackNotes,
         });
       }
       return res.status(200).json({
